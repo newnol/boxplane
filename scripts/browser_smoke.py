@@ -33,7 +33,7 @@ def check_dashboard(server, address, token):
             )
             for action, expected in (("stop", "Stopped"), ("resume", "Running"),
                                      ("stop", "Stopped"), ("start", "Running")):
-                row.get_by_role("button", name=action, exact=True).click()
+                row.get_by_role("button", name=action.title(), exact=True).click()
                 row.get_by_text(expected, exact=True).wait_for(timeout=15000)
             page.locator(".delete-button").first.click()
             page.locator("#confirm-delete").click()
