@@ -27,6 +27,11 @@ def check_dashboard(server, address, token):
                     "n => document.querySelector('#managed-count').textContent === String(n)",
                     arg=count, timeout=15000,
                 )
+            row = page.locator("#inventory-body tr").first
+            for action, expected in (("stop", "Stopped"), ("resume", "Running"),
+                                     ("stop", "Stopped"), ("start", "Running")):
+                row.get_by_role("button", name=action, exact=True).click()
+                row.get_by_text(expected, exact=True).wait_for(timeout=15000)
             page.locator(".delete-button").first.click()
             page.locator("#confirm-delete").click()
             page.wait_for_function("document.querySelector('#managed-count').textContent === '1'")

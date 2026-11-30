@@ -57,11 +57,30 @@
       const id = nativeId || itemId || 'Resource ID unavailable';
       const name = pick(x,'name','Name') || (nativeId ? `Sandbox ${nativeId}` : `Sandbox ${itemId || ''}`);
       const managed = !!pick(x,'managed','Managed'); const st = normal(pick(x,'state','State','status','Status'));
-      return `<tr><td><div class="resource-cell"><span class="resource-icon ${managed ? '' : 'external'}">${managed ? '▣' : '◈'}</span><span class="resource-meta"><b>${esc(name)}</b><small>${esc(id)}</small></span></div></td><td><span class="provider-cell"><span class="provider-logo">${esc(provider[0]?.toUpperCase() || 'P')}</span>${esc(provider)}</span></td><td><span class="pill ${esc(st.replaceAll(' ', '-'))}">${esc(title(st))}</span></td><td><span class="ownership ${managed ? 'managed-text' : ''}">${managed ? 'Managed' : 'External · read-only'}</span></td><td>${esc(date(pick(x,'observedAt','ObservedAt','lastSeen','LastSeen')))}</td><td>${managed && itemId ? `<div class="row-actions"><button class="small-action delete-button" data-id="${esc(itemId)}" data-name="${esc(name)}" title="Delete sandbox" aria-label="Delete ${esc(name)}">⌫</button></div>` : '<span class="external-label">No actions</span>'}</td></tr>`;
+      const available = st === 'running' ? ['stop'] : st === 'stopped' ? ['start', 'resume'] : [];
+      const buttons = available.filter(action => c?.capabilities?.includes(action)).map(action =>
+        `<button type="button" class="text-button lifecycle-button" data-id="${esc(itemId)}" data-action="${action}">${title(action)}</button>`
+      ).join('');
+      return `<tr><td><div class="resource-cell"><span class="resource-icon ${managed ? '' : 'external'}">${managed ? '▣' : '◈'}</span><span class="resource-meta"><b>${esc(name)}</b><small>${esc(id)}</small></span></div></td><td><span class="provider-cell"><span class="provider-logo">${esc(provider[0]?.toUpperCase() || 'P')}</span>${esc(provider)}</span></td><td><span class="pill ${esc(st.replaceAll(' ', '-'))}">${esc(title(st))}</span></td><td><span class="ownership ${managed ? 'managed-text' : ''}">${managed ? 'Managed' : 'External · read-only'}</span></td><td>${esc(date(pick(x,'observedAt','ObservedAt','lastSeen','LastSeen')))}</td><td>${managed && itemId ? `<div class="row-actions">${buttons}<button class="small-action delete-button" data-id="${esc(itemId)}" data-name="${esc(name)}" title="Delete sandbox" aria-label="Delete ${esc(name)}">⌫</button></div>` : '<span class="external-label">No actions</span>'}</td></tr>`;
     }).join('');
     const isEmpty = !items.length; $('#empty-state').classList.toggle('hidden', !isEmpty); $('.table-wrap').classList.toggle('hidden', isEmpty);
     if (isEmpty) { $('#empty-copy').textContent = state.inventory.length ? 'Try a different search or filter.' : state.connections.length ? 'No resources appear in the current provider snapshot.' : 'Ask your Boxplane operator to configure a provider connection for this project.'; $('#empty-action').textContent = '＋ Create sandbox'; }
-    $$('.delete-button').forEach(btn => btn.addEventListener('click', () => confirmDelete(btn.dataset.id, btn.dataset.name)));
+    $('.lifecycle-button').forEach(button => button.addEventListener('click', async () => {
+      const { id, action } = button.dataset;
+      const projectId = state.project.id;
+      button.disabled = true;
+      try {
+        const response = await api(`/sandboxes/${encodeURIComponent(id)}/actions?projectId=${encodeURIComponent(projectId)}`, {
+          method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify({ action })
+        });
+        addOperation({ id: response.operationId, sandboxId: id, projectId, action, state: response.state, updatedAt: new Date().toISOString() });
+        pollOperation(response.operationId, projectId);
+      } catch (error) {
+        button.disabled = false;
+        toast(error.message, true, `${title(action)} failed`);
+      }
+    }));
+    $('.delete-button').forEach(btn => btn.addEventListener('click', () => confirmDelete(btn.dataset.id, btn.dataset.name)));
   }
   async function loadData() {
     if (state.loading) return; state.loading = true; $('#refresh-button').classList.add('spinning');
