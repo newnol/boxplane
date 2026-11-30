@@ -27,7 +27,10 @@ def check_dashboard(server, address, token):
                     "n => document.querySelector('#managed-count').textContent === String(n)",
                     arg=count, timeout=15000,
                 )
-            row = page.locator("#inventory-body tr").first
+            sandbox_id = page.locator(".delete-button").first.get_attribute("data-id")
+            row = page.locator("#inventory-body tr").filter(
+                has=page.locator(f'.delete-button[data-id="{sandbox_id}"]')
+            )
             for action, expected in (("stop", "Stopped"), ("resume", "Running"),
                                      ("stop", "Stopped"), ("start", "Running")):
                 row.get_by_role("button", name=action, exact=True).click()
