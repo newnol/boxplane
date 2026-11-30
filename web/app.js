@@ -65,7 +65,7 @@
     }).join('');
     const isEmpty = !items.length; $('#empty-state').classList.toggle('hidden', !isEmpty); $('.table-wrap').classList.toggle('hidden', isEmpty);
     if (isEmpty) { $('#empty-copy').textContent = state.inventory.length ? 'Try a different search or filter.' : state.connections.length ? 'No resources appear in the current provider snapshot.' : 'Ask your Boxplane operator to configure a provider connection for this project.'; $('#empty-action').textContent = '＋ Create sandbox'; }
-    $('.lifecycle-button').forEach(button => button.addEventListener('click', async () => {
+    $$('.lifecycle-button').forEach(button => button.addEventListener('click', async () => {
       const { id, action } = button.dataset;
       const projectId = state.project.id;
       button.disabled = true;
@@ -80,7 +80,7 @@
         toast(error.message, true, `${title(action)} failed`);
       }
     }));
-    $('.delete-button').forEach(btn => btn.addEventListener('click', () => confirmDelete(btn.dataset.id, btn.dataset.name)));
+    $$('.delete-button').forEach(btn => btn.addEventListener('click', () => confirmDelete(btn.dataset.id, btn.dataset.name)));
   }
   async function loadData() {
     if (state.loading) return; state.loading = true; $('#refresh-button').classList.add('spinning');
