@@ -148,9 +148,7 @@ func (f *FileFixture) Delete(ctx context.Context, nativeID string) error {
 		return core.ErrNotFound
 	}
 	old := copySandbox(p)
-	p.State = core.RuntimeDeleted
-	p.ObservedAt = time.Now().UTC()
-	f.items[nativeID] = p
+	delete(f.items, nativeID)
 	if err := f.persist(); err != nil {
 		f.items[nativeID] = old
 		return err

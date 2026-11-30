@@ -96,12 +96,12 @@
   }
   const openCreate = () => { clearError($('#create-error')); $('#create-dialog').showModal(); };
   async function createSandbox(event) {
-    event.preventDefault(); clearError($('#create-error')); const form = new FormData(event.currentTarget); const submit = $('#create-submit'); submit.disabled = true; submit.innerHTML = '<span class="spinner"></span> Creating…';
+    event.preventDefault(); clearError($('#create-error')); const formElement = event.currentTarget; const form = new FormData(formElement); const submit = $('#create-submit'); submit.disabled = true; submit.innerHTML = '<span class="spinner"></span> Creating…';
     const key = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     try {
       if (!state.project) throw new Error('No project is available for sandbox creation.');
       const response = await api(`/projects/${encodeURIComponent(state.project.id)}/sandboxes`, { method: 'POST', body: JSON.stringify({ connectionId: form.get('connectionId'), templateVersion: form.get('templateVersion'), idempotencyKey: key }) });
-      $('#create-dialog').close(); event.currentTarget.reset(); event.currentTarget.elements.templateVersion.value = 'v1';
+      $('#create-dialog').close(); formElement.reset(); formElement.elements.templateVersion.value = 'v1';
       const opId = pick(response,'operationId','OperationID'), sandboxId = pick(response,'sandboxId','SandboxID');
       addOperation({ id:opId, sandboxId, projectId:state.project.id, action:'create', state:pick(response,'state','State') || 'queued', updatedAt:new Date().toISOString() });
       toast('Track provisioning progress in Recent operations.', false, 'Sandbox request queued');
@@ -141,7 +141,7 @@
     $('#open-create').addEventListener('click', openCreate); $('#empty-action').addEventListener('click', openCreate);
     $('#create-form').addEventListener('submit', createSandbox); $('#confirm-delete').addEventListener('click', deleteSandbox);
     $('#token-button').addEventListener('click', () => { $('#token-form').elements.token.value = state.token; $('#token-dialog').showModal(); });
-    $('#token-form').addEventListener('submit', e => { e.preventDefault(); state.token = new FormData(e.currentTarget).get('token').trim(); sessionStorage.setItem('boxplane-token', state.token); $('#token-dialog').close(); loadData(); });
+    $('#token-form').addEventListener('submit', e => { e.preventDefault(); state.token = new FormData(e.currentTarget).get('token').trim(); sessionStorage.setItem('boxplane-token', state.token); location.reload(); });
     $$('[data-close]').forEach(b => b.addEventListener('click', () => { if (b.dataset.close !== 'token-dialog' || state.token) $(`#${b.dataset.close}`).close(); }));
     $('#refresh-button').addEventListener('click', loadData); $('#sync-button').addEventListener('click', loadData); $('#provider-refresh').addEventListener('click', loadData); $('#search-input').addEventListener('input', renderInventory); $('#filter-select').addEventListener('change', renderInventory);
     $('#clear-operations').addEventListener('click', () => { state.operations = state.operations.filter(o => !terminalStates.has(normal(o.state).replaceAll(' ', ''))); renderOperations(); });

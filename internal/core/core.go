@@ -481,7 +481,7 @@ func (s *Service) Reconcile(ctx context.Context, id string) (Operation, error) {
 		return Operation{}, e
 	}
 	if op.Action == string(ActionDelete) {
-		if found {
+		if found && p.State != RuntimeDeleted {
 			return s.markReconcilingAttempt(id, "delete outcome is unknown; provider still reports the sandbox", attempt)
 		}
 		return s.finishDeleted(id, attempt)
@@ -822,11 +822,11 @@ func (s *Service) DispatchAction(ctx context.Context, id string) (Operation, err
 			if ce != nil || !caps.Lookup {
 				return s.markReconcilingAttempt(id, "delete sent; provider lookup unavailable to confirm completion", attempt)
 			}
-			_, found, lookupErr := s.provider.Lookup(ctx, sb.ProviderOperationID)
+			observed, found, lookupErr := s.provider.Lookup(ctx, sb.ProviderOperationID)
 			if lookupErr != nil {
 				return s.markReconcilingAttempt(id, "delete sent; completion lookup failed: "+lookupErr.Error(), attempt)
 			}
-			if found {
+			if found && observed.State != RuntimeDeleted {
 				return s.markReconcilingAttempt(id, "delete accepted but provider still reports sandbox", attempt)
 			}
 			p = ProviderSandbox{NativeID: sb.NativeID, State: RuntimeDeleted}
