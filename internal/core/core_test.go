@@ -211,3 +211,23 @@ func TestInventoryPublishesOnlyCompleteSnapshotAndSeparatesExternal(t *testing.T
 		t.Fatalf("failed sync should preserve old rows and mark stale: %#v %v", old, e)
 	}
 }
+
+func TestQueuedResumeReservesQuotaBeforeDispatch(t *testing.T) {
+	s, err := NewService(Config{StorePath: t.TempDir() + "/state", Quotas: map[string]Quota{"p": {MaxConcurrent: 1}}}, &fakeProvider{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"one", "two"} {
+		s.db.Sandboxes[id] = Sandbox{ID: id, ProjectID: "p", OwnerID: "u", ConnectionID: "c", NativeID: id, Runtime: RuntimeStopped}
+	}
+	ctx := context.Background()
+	if _, err := s.RequestAction(ctx, "u", "p", "one", ActionResume, "first"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RequestAction(ctx, "u", "p", "two", ActionStart, "second"); !errors.Is(err, ErrQuota) {
+		t.Fatalf("start: %v", err)
+	}
+	if _, err := s.CreateSandbox(ctx, CreateSandboxRequest{ActorID: "u", ProjectID: "p", ConnectionID: "c", IdempotencyKey: "third", TemplateVersion: "v1"}); !errors.Is(err, ErrQuota) {
+		t.Fatalf("create: %v", err)
+	}
+}

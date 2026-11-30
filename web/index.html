@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f6f4">
+  <title>Boxplane · Sandbox control</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Main navigation">
+      <a class="brand" href="#inventory" aria-label="Boxplane home"><span class="brand-mark">B</span><span>boxplane</span></a>
+      <div class="workspace-label">WORKSPACE</div>
+      <button class="project-switch" id="project-switch" type="button" aria-haspopup="listbox" aria-expanded="false"><span class="project-icon">⌂</span><span class="project-copy"><b id="project-name">Loading project</b><small id="project-role">Project</small></span><span class="chevron">⌄</span></button>
+      <div class="project-menu hidden" id="project-menu" role="listbox" aria-label="Choose a project"></div>
+      <nav class="nav-list">
+        <a class="nav-item active" href="#inventory" data-page="inventory"><span class="nav-icon">▦</span>Sandboxes<span class="nav-count" id="nav-count">—</span></a>
+        <a class="nav-item" href="#providers" data-page="providers"><span class="nav-icon">◈</span>Providers</a>
+      </nav>
+      <div class="sidebar-bottom"><div class="connection-status"><span class="status-dot" id="health-dot"></span><span><b id="health-label">Connecting</b><small>Control plane</small></span></div><div class="user-chip"><span class="avatar">OP</span><span><b>Operator</b><small>Workspace admin</small></span><span class="more">···</span></div></div>
+    </aside>
+    <main class="main-content">
+      <header class="topbar"><div class="breadcrumb"><span>Workspace</span><i>/</i><b id="crumb">Sandboxes</b></div><div class="top-actions"><button class="icon-button" id="refresh-button" aria-label="Refresh inventory" title="Refresh">↻</button><button class="token-button" id="token-button" type="button">API access</button><span class="top-avatar">OP</span></div></header>
+      <section class="page" id="inventory-page">
+        <div class="page-heading"><div><div class="eyebrow">CONTROL PLANE <span class="eyebrow-dot"></span> LIVE INVENTORY</div><h1>Your sandboxes</h1><p class="lede">A single view of the compute environments in your connected providers.</p></div><button class="button button-primary" id="open-create"><span>＋</span> Create sandbox</button></div>
+        <div class="summary-grid"><article class="summary-card"><div class="summary-top"><span>All sandboxes</span><span class="summary-icon mint">▦</span></div><strong id="total-count">—</strong><div class="summary-foot">Across connected providers</div></article><article class="summary-card"><div class="summary-top"><span>Managed by Boxplane</span><span class="summary-icon blue">◉</span></div><strong id="managed-count">—</strong><div class="summary-foot">Created through Boxplane</div></article><article class="summary-card"><div class="summary-top"><span>External resources</span><span class="summary-icon amber">↗</span></div><strong id="external-count">—</strong><div class="summary-foot">Read-only provider inventory</div></article><article class="summary-card sync-card"><div class="summary-top"><span>Last inventory sync</span><span class="summary-icon slate">⟳</span></div><strong class="sync-value" id="sync-value">Waiting for first sync</strong><div class="summary-foot" id="sync-foot">Provider inventory refreshes on reload</div></article></div>
+        <section class="panel inventory-panel"><div class="panel-heading"><div><h2>Sandbox inventory</h2><p>Managed environments and resources found on your provider accounts.</p></div><div class="table-actions"><label class="search-box"><span>⌕</span><input type="search" id="search-input" placeholder="Search sandboxes" aria-label="Search sandboxes"></label><select id="filter-select" aria-label="Filter inventory"><option value="all">All resources</option><option value="managed">Managed</option><option value="external">External</option></select></div></div><div class="table-wrap"><table><thead><tr><th>NAME / RESOURCE ID</th><th>PROVIDER</th><th>STATUS</th><th>OWNERSHIP</th><th>LAST SEEN</th><th></th></tr></thead><tbody id="inventory-body"><tr><td colspan="6" class="loading-row"><span class="spinner"></span>Loading inventory…</td></tr></tbody></table></div><div class="empty-state hidden" id="empty-state"><div class="empty-art">▦</div><h3>No sandboxes found</h3><p id="empty-copy">No resources appear in the current provider snapshot.</p><button class="button button-secondary" id="empty-action">＋ Create sandbox</button></div><div class="panel-footer"><span id="inventory-caption">Inventory is loading</span><button class="text-button" id="sync-button">⟳ Sync inventory</button></div></section>
+        <section class="operations-section hidden" id="operations-section"><div class="section-title"><div><h2>Recent operations</h2><p>Progress for requests started from this page.</p></div><button class="text-button" id="clear-operations">Clear completed</button></div><div id="operations-list" class="operation-list"></div></section>
+        <footer class="page-footer"><span>Boxplane <b>·</b> Self-hosted sandbox management</span><span class="footer-right"><span class="status-dot" id="footer-dot"></span> API <b id="footer-api">Checking</b></span></footer>
+      </section>
+      <section class="page hidden" id="providers-page">
+        <div class="page-heading"><div><div class="eyebrow">INTEGRATIONS <span class="eyebrow-dot"></span> PROVIDER ACCESS</div><h1>Providers</h1><p class="lede">Configured provider connections and their reported capabilities.</p></div></div>
+        <div class="provider-note"><span class="note-icon">i</span><div><b>Connections are configured by your Boxplane operator</b><p>This dashboard shows connections available to your project. Add or change credentials in the server configuration, then reload this page.</p></div></div>
+        <section class="panel providers-panel"><div class="panel-heading"><div><h2>Available providers</h2><p>Only connections granted to this project appear here.</p></div><button class="text-button" id="provider-refresh">↻ Reload</button></div><div id="providers-list" class="providers-list"><div class="loading-row"><span class="spinner"></span>Loading providers…</div></div></section>
+        <footer class="page-footer"><span>Boxplane <b>·</b> Provider connections</span><span class="footer-right"><span class="status-dot" id="footer-dot-2"></span> API <b id="footer-api-2">Checking</b></span></footer>
+      </section>
+    </main>
+  </div>
+  <div class="toast-region" id="toast-region" aria-live="polite"></div>
+  <dialog class="modal" id="create-dialog"><form id="create-form"><div class="modal-head"><div><span class="modal-kicker">NEW ENVIRONMENT</span><h2>Create a sandbox</h2><p>Provision an environment on a project provider connection.</p></div><button type="button" class="close-button" data-close="create-dialog" aria-label="Close">×</button></div><div class="modal-body"><label>Provider connection<select name="connectionId" required id="create-connection"><option value="">Select a provider</option></select></label><label>Template version<input name="templateVersion" value="v1" required></label><p class="form-hint">Uses the template version mapped in provider configuration. Creation starts a tracked operation; the inventory updates as the provider confirms the result.</p><div class="form-error hidden" id="create-error"></div></div><div class="modal-actions"><button type="button" class="button button-secondary" data-close="create-dialog">Cancel</button><button class="button button-primary" id="create-submit">Create sandbox <span>→</span></button></div></form></dialog>
+  <dialog class="modal confirm-modal" id="delete-dialog"><div class="modal-head"><div><span class="modal-kicker danger-kicker">DELETE RESOURCE</span><h2>Delete this sandbox?</h2><p id="delete-copy">This action cannot be undone.</p></div><button type="button" class="close-button" data-close="delete-dialog" aria-label="Close">×</button></div><div class="modal-actions"><button class="button button-secondary" data-close="delete-dialog">Cancel</button><button class="button button-danger" id="confirm-delete">Delete sandbox</button></div></dialog>
+  <dialog class="modal" id="token-dialog"><form id="token-form"><div class="modal-head"><div><span class="modal-kicker">AUTHENTICATED ACCESS</span><h2>Connect to Boxplane</h2><p>Enter a bearer token configured by your Boxplane operator.</p></div><button type="button" class="close-button" data-close="token-dialog" aria-label="Close">×</button></div><div class="modal-body"><label>API bearer token<input name="token" type="password" autocomplete="off" placeholder="Paste your access token" required></label><p class="form-hint">The token stays in this browser session and is sent only to this Boxplane server.</p></div><div class="modal-actions"><button class="button button-primary">Connect <span>→</span></button></div></form></dialog>
+  <script src="/app.js" defer></script>
+</body>
+</html>

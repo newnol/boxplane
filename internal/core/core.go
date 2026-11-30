@@ -252,6 +252,28 @@ func newID(prefix string) string {
 	return prefix + hex.EncodeToString(b)
 }
 
+// In-flight starts and resumes reserve a slot even while the last confirmed
+// provider state remains stopped. The caller holds the state lock.
+func (s *Service) quotaFullLocked(project, excluding string) bool {
+	limit := s.cfg.Quotas[project].MaxConcurrent
+	if limit <= 0 {
+		return false
+	}
+	active := map[string]bool{}
+	for id, sb := range s.db.Sandboxes {
+		if sb.ProjectID == project && sb.Runtime != RuntimeStopped && sb.Runtime != RuntimeDeleted {
+			active[id] = true
+		}
+	}
+	for _, op := range s.db.Operations {
+		if op.ProjectID == project && (op.Action == "start" || op.Action == "resume") && op.State != OperationFailed && op.State != OperationSucceeded {
+			active[op.SandboxID] = true
+		}
+	}
+	delete(active, excluding)
+	return len(active) >= limit
+}
+
 func (s *Service) CreateSandbox(ctx context.Context, r CreateSandboxRequest) (CreateSandboxResult, error) {
 	if r.ActorID == "" || r.ProjectID == "" || r.ConnectionID == "" || r.IdempotencyKey == "" {
 		return CreateSandboxResult{}, errors.New("actor, project, connection, and idempotency key are required")
@@ -270,17 +292,8 @@ func (s *Service) CreateSandbox(ctx context.Context, r CreateSandboxRequest) (Cr
 		}
 		return CreateSandboxResult{Sandbox: s.db.Sandboxes[op.SandboxID], Operation: op, Reused: true}, nil
 	}
-	q := s.cfg.Quotas[r.ProjectID]
-	if q.MaxConcurrent > 0 {
-		count := 0
-		for _, sb := range s.db.Sandboxes {
-			if sb.ProjectID == r.ProjectID && sb.Runtime != RuntimeDeleted && sb.Runtime != RuntimeStopped {
-				count++
-			}
-		}
-		if count >= q.MaxConcurrent {
-			return CreateSandboxResult{}, ErrQuota
-		}
+	if s.quotaFullLocked(r.ProjectID, "") {
+		return CreateSandboxResult{}, ErrQuota
 	}
 	now := s.now()
 	sb := Sandbox{ID: newID("sbx_"), ProjectID: r.ProjectID, OwnerID: r.ActorID, ConnectionID: r.ConnectionID, TemplateVersion: r.TemplateVersion, Runtime: RuntimePending, CreatedAt: now, UpdatedAt: now}
@@ -391,7 +404,7 @@ func (s *Service) markReconcilingAttempt(id, reason string, attempt uint64) (Ope
 }
 func (s *Service) finishCreated(id string, p ProviderSandbox, attempt uint64) (Operation, error) {
 	if p.NativeID == "" {
-		return s.markReconciling(id, "provider returned no native ID")
+		return s.markReconcilingAttempt(id, "provider returned no native ID", attempt)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -510,7 +523,7 @@ func (s *Service) Reconcile(ctx context.Context, id string) (Operation, error) {
 		}
 		return s.Dispatch(ctx, id)
 	}
-	return s.markReconciling(id, "provider resource not found; create replay is not proven safe")
+	return s.markReconcilingAttempt(id, "provider resource not found; create replay is not proven safe", attempt)
 }
 
 func (s *Service) finishDeleted(id string, attempt uint64) (Operation, error) {
@@ -756,16 +769,11 @@ func (s *Service) requestAction(ctx context.Context, actor, project, sandboxID s
 			return Operation{}, ErrOperationInProgress
 		}
 	}
-	if (action == ActionStart || action == ActionResume) && s.cfg.Quotas[project].MaxConcurrent > 0 {
-		count := 0
-		for _, candidate := range s.db.Sandboxes {
-			if candidate.ProjectID == project && candidate.ID != sandboxID && candidate.Runtime != RuntimeDeleted && candidate.Runtime != RuntimeStopped {
-				count++
-			}
-		}
-		if count >= s.cfg.Quotas[project].MaxConcurrent {
-			return Operation{}, ErrQuota
-		}
+	if sb.Runtime == RuntimeDeleted {
+		return Operation{}, ErrNotFound
+	}
+	if (action == ActionStart || action == ActionResume) && s.quotaFullLocked(project, sandboxID) {
+		return Operation{}, ErrQuota
 	}
 	op := Operation{ID: newID("op_"), ActorID: actor, ProjectID: project, SandboxID: sandboxID, ConnectionID: sb.ConnectionID, Action: string(action), IdempotencyKey: idempotencyKey, PayloadHash: h, State: OperationQueued, CreatedAt: s.now(), UpdatedAt: s.now()}
 	s.db.Operations[op.ID] = op

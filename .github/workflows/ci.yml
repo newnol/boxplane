@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run tests with race detector
+        run: go test -race ./...
+
+      - name: Run Go vet
+        run: go vet ./...
+
+      - name: Check JavaScript syntax
+        shell: bash
+        run: |
+          find web -type f \
+            \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) \
+            -print0 | xargs -0 -r -n1 node --check
+
+      - name: Run fixture-backed binary smoke test
+        run: ./scripts/smoke.sh
