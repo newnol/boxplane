@@ -1,0 +1,21 @@
+# Boxplane — Docker Compose
+#
+#   cp .env.example .env   # tokens, connections, quotas
+#   docker compose up -d --build
+
+services:
+  boxplane:
+    build: .
+    image: boxplane:latest
+    container_name: boxplane
+    init: true
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env
+    volumes:
+      - boxplane-state:/app/state
+    restart: unless-stopped
+
+volumes:
+  boxplane-state:

@@ -24,6 +24,36 @@ Open **http://127.0.0.1:8080** and enter the printed token. Under **Create sandb
 
 To try a member account, add a second token with a principal such as `{"actorId":"alice","role":"member","projects":{"demo":"member"},"connections":{"demo":["lab-a"]}}` to the token map. The server resolves identity, project membership and grants from that map.
 
+## MCP endpoint
+
+The control plane also speaks **MCP** at `POST /mcp` (stateless Streamable
+HTTP), so AI agents (Mistral Vibe, Claude, Cursor, any MCP client) can drive
+sandboxes through the same API. Authentication is identical to the REST API:
+each user connects with **their own Boxplane bearer token**, and the control
+plane enforces their role, project membership, connection grants and quotas
+per call.
+
+| Tool | What it does |
+| --- | --- |
+| `list_projects` | Projects the credential can access, with the caller's role |
+| `list_connections` | Connections granted to a project |
+| `create_sandbox` | Create a sandbox on a granted connection (idempotent) |
+| `get_sandbox` | Read sandbox state |
+| `get_operation` | Track create/action operations to completion |
+| `sandbox_action` | start / stop / resume / retry-setup a sandbox |
+| `list_inventory` | Provider inventory (member-scoped; operators see all) |
+| `get_sandbox_endpoint` | Connection details and provider-native identifiers |
+
+Connect a client:
+
+```bash
+vibe mcp add boxplane --url https://<your-boxplane-host>/mcp \
+  --transport streamable-http --header "Authorization=Bearer <user-token>"
+```
+
+Any MCP client works: endpoint `<host>/mcp`, header
+`Authorization: Bearer <token>`. No `Mcp-Session-Id` handling is required.
+
 ## Connect a backend
 
 Configure `BOXPLANE_CONNECTIONS` as a JSON array. Give each entry a stable `id`, a `type`, and an array of allowed `projects`. Names and template mappings are local to the installation. Keep connection IDs bound to the same provider accounts when reusing a state file. Secrets are read from the environment variable named by `tokenEnv`.
@@ -47,6 +77,18 @@ See the [Docker adapter notes](internal/dockercloud/README.md) for credential li
 The API persists accepted operations before dispatch, reserves project concurrency on admission and tracks uncertain outcomes for reconciliation. The worker resumes queued work after restart. Inventory classifies ownership using recorded provider IDs on the selected connection. The control plane uses a single-process JSON store. Run one instance per state directory and keep the dashboard's `web/` directory available when launching the binary.
 
 The design also covers interactive terminals, files, previews, custom setup scripts, scheduled starts, idle-stop, credit policy, notifications, relay and hosted SaaS. Those features remain in the [implementation plan](docs/implementation.md). The [acceptance matrix](docs/test-plan.md) lists planned coverage.
+
+## Deploy
+
+```bash
+cp .env.example .env    # tokens, connections, quotas
+docker compose up -d --build
+```
+
+The state file lives on the `boxplane-state` volume, so queued work survives
+restarts. For Docker Sandbox Cloud (or any host with TLS in front), expose the
+container port and register the MCP endpoint `https://<host>/mcp` with a
+per-user bearer token.
 
 ## Verify
 
