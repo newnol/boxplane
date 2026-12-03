@@ -1,0 +1,60 @@
+# Boxplane
+
+Boxplane is an open-source control plane for sandbox providers. Operators can see inventory across connections. Project members can create sandboxes on granted connections and manage their own resources. Sandboxes discovered directly on a provider appear in the operator inventory as read-only.
+
+## Try it locally
+
+From the repository root, use Go 1.23 or later. This example runs two local fixture providers in one process. Each fixture persists lifecycle state in its own file and simulates a provider without starting containers.
+
+```sh
+mkdir -p .boxplane
+export BOXPLANE_STATE_PATH=.boxplane/state.json
+export BOXPLANE_CONNECTIONS='[
+  {"id":"lab-a","type":"fixture","name":"Lab A","path":".boxplane/a.json","projects":["demo"]},
+  {"id":"lab-b","type":"fixture","name":"Lab B","path":".boxplane/b.json","projects":["demo"]}
+]'
+export BOXPLANE_QUOTAS='{"demo":{"MaxConcurrent":2}}'
+BOXPLANE_DEMO_TOKEN="$(openssl rand -hex 24)"
+export BOXPLANE_TOKENS="{\"$BOXPLANE_DEMO_TOKEN\":{\"actorId\":\"local-admin\",\"role\":\"operator\",\"projects\":{\"demo\":\"operator\"},\"connections\":{\"demo\":[\"lab-a\",\"lab-b\"]}}}"
+echo "$BOXPLANE_DEMO_TOKEN"
+go run ./cmd/boxplane
+```
+
+Open **http://127.0.0.1:8080** and enter the printed token. Under **Create sandbox**, select Lab A and use template version `v1`. Repeat with Lab B. Refresh the inventory to see one managed resource on each connection. A third concurrent create in the demo project should hit its quota. Reuse the same configuration and state paths when restarting the server.
+
+To try a member account, add a second token with a principal such as `{"actorId":"alice","role":"member","projects":{"demo":"member"},"connections":{"demo":["lab-a"]}}` to the token map. The server resolves identity, project membership and grants from that map.
+
+## Connect a backend
+
+Configure `BOXPLANE_CONNECTIONS` as a JSON array. Give each entry a stable `id`, a `type`, and an array of allowed `projects`. Names and template mappings are local to the installation. Keep connection IDs bound to the same provider accounts when reusing a state file. Secrets are read from the environment variable named by `tokenEnv`.
+
+| Type | Additional fields | Behavior |
+| --- | --- | --- |
+| `fixture` | `path` | Development provider with a distinct JSON file per connection |
+| `differently` | `url`, `tokenEnv`, optional `projectID` | Differently HTTP API for lifecycle and inventory. When set, the provider project ID must match the Boxplane project ID used for create. |
+| `dockercloud` | `tokenEnv`, `templates`, optional `url` | Docker Sandboxes management access token and explicit template-to-image mappings |
+
+Example Docker Cloud entry, using a token supplied by the operator:
+
+```json
+{"id":"docker-team","type":"dockercloud","projects":["demo"],"tokenEnv":"DOCKER_SANDBOXES_ACCESS_TOKEN","templates":{"v1":"alpine:3.22"}}
+```
+
+See the [Docker adapter notes](internal/dockercloud/README.md) for credential lifetime and API coverage. Integration tests use local HTTP servers. Live compatibility and cleanup on a real account are pending verification.
+
+## Current scope
+
+The API persists accepted operations before dispatch, reserves project concurrency on admission and tracks uncertain outcomes for reconciliation. The worker resumes queued work after restart. Inventory classifies ownership using recorded provider IDs on the selected connection. The control plane uses a single-process JSON store. Run one instance per state directory and keep the dashboard's `web/` directory available when launching the binary.
+
+The design also covers interactive terminals, files, previews, custom setup scripts, scheduled starts, idle-stop, credit policy, notifications, relay and hosted SaaS. Those features remain in the [implementation plan](docs/implementation.md). The [acceptance matrix](docs/test-plan.md) lists planned coverage.
+
+## Verify
+
+```sh
+go test -race ./...
+go vet ./...
+node --check web/app.js
+./scripts/smoke.sh
+```
+
+The smoke test starts a temporary server, authenticates an operator, creates a fixture sandbox, checks the operation result and verifies shutdown. It requires Bash, curl and Python 3. Contributors can find branch, review and release rules in [AGENTS.md](AGENTS.md).
