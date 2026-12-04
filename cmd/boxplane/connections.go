@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/newnol/boxplane/internal/core"
 	"github.com/newnol/boxplane/internal/dockercloud"
 	"github.com/newnol/boxplane/internal/providers"
+	"github.com/newnol/boxplane/internal/users"
 )
 
 type connectionConfig struct {
@@ -79,6 +81,30 @@ func usersStorePath(statePath string) string {
 		return v
 	}
 	return filepath.Join(filepath.Dir(statePath), "users.json")
+}
+
+// bootstrapAdmin seeds the first operator on a fresh install. When
+// BOXPLANE_BOOTSTRAP_TOKEN is set and the registry holds no users yet, the
+// named actor (BOXPLANE_BOOTSTRAP_ACTOR_ID, default "admin") is created as an
+// operator whose bearer credential is that token. It is a no-op once any user
+// exists, so it can run on every start; unset the variable afterwards.
+func bootstrapAdmin(store *users.Store) error {
+	token := strings.TrimSpace(os.Getenv("BOXPLANE_BOOTSTRAP_TOKEN"))
+	if token == "" {
+		return nil
+	}
+	actor := strings.TrimSpace(os.Getenv("BOXPLANE_BOOTSTRAP_ACTOR_ID"))
+	if actor == "" {
+		actor = "admin"
+	}
+	rec, created, err := store.Bootstrap(actor, token)
+	if err != nil {
+		return err
+	}
+	if created {
+		log.Printf("bootstrapped first operator %s from BOXPLANE_BOOTSTRAP_TOKEN; unset the variable now", rec.ActorID)
+	}
+	return nil
 }
 
 // configuredStore loads the runtime connection store and registers the
