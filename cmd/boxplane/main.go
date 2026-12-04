@@ -92,7 +92,13 @@ func configuredProvider() (core.Provider, httpapi.ConnectionInfo, error) {
 				return nil, httpapi.ConnectionInfo{}, err
 			}
 		}
-		p, err := dockercloud.New(dockercloud.Config{BaseURL: os.Getenv("DOCKER_CLOUD_API_URL"), AccessToken: os.Getenv("DOCKER_SANDBOXES_ACCESS_TOKEN"), TemplateImages: images})
+		var resources map[string]dockercloud.Resources
+		if raw := os.Getenv("BOXPLANE_DOCKER_TEMPLATE_RESOURCES"); raw != "" {
+			if err := json.Unmarshal([]byte(raw), &resources); err != nil {
+				return nil, httpapi.ConnectionInfo{}, err
+			}
+		}
+		p, err := dockercloud.New(dockercloud.Config{BaseURL: os.Getenv("DOCKER_CLOUD_API_URL"), AccessToken: os.Getenv("DOCKER_SANDBOXES_ACCESS_TOKEN"), TemplateImages: images, TemplateResources: resources})
 		return p, connectionInfo(envDefault("BOXPLANE_CONNECTION_ID", "docker-cloud"), "docker-cloud", "Docker Cloud", envDefault("DOCKER_CLOUD_API_URL", dockercloud.DefaultBaseURL), []string{"create", "lookup", "delete", "start", "stop"}), err
 	default:
 		return nil, httpapi.ConnectionInfo{}, &configError{"BOXPLANE_PROVIDER must be explicitly set to fixture, differently, or dockercloud"}

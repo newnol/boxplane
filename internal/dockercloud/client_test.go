@@ -72,6 +72,49 @@ func TestUnknownTemplateFailsClosed(t *testing.T) {
 	}
 }
 
+func TestCreateSendsTemplateResourcesWhenMapped(t *testing.T) {
+	a, s := testAdapter(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		res, ok := body["resources"].(map[string]any)
+		if !ok {
+			t.Fatalf("resources missing from payload: %v", body)
+		}
+		if res["cpus"] != float64(8) || res["memoryMib"] != "16384" {
+			t.Fatalf("resources=%v", res)
+		}
+		w.WriteHeader(http.StatusCreated)
+		io.WriteString(w, `{"name":"sandboxes/native-1","core":{"status":"running","etag":"\"v1\"","createdAt":"2026-12-04T00:00:00Z"}}`)
+	}))
+	defer s.Close()
+	a.resources["v1"] = Resources{CPUs: 8, MemoryMib: "16384"}
+	_, err := a.Create(context.Background(), core.ProviderCreateRequest{OperationID: "op-9", SandboxID: "sbx_09", TemplateVersion: "v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCreateOmitsResourcesWhenUnmapped(t *testing.T) {
+	a, s := testAdapter(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := body["resources"]; ok {
+			t.Fatalf("unexpected resources in payload: %v", body)
+		}
+		w.WriteHeader(http.StatusCreated)
+		io.WriteString(w, `{"name":"sandboxes/native-1","core":{"status":"running","etag":"\"v1\"","createdAt":"2026-12-04T00:00:00Z"}}`)
+	}))
+	defer s.Close()
+	_, err := a.Create(context.Background(), core.ProviderCreateRequest{OperationID: "op-9", SandboxID: "sbx_09", TemplateVersion: "v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestListInventoryPaginatesWithOpaquePageToken(t *testing.T) {
 	var paths []string
 	a, s := testAdapter(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
