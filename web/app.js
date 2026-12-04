@@ -3,7 +3,7 @@
   const API = '/api/v1';
   const $ = (s, root = document) => root.querySelector(s);
   const $$ = (s, root = document) => [...root.querySelectorAll(s)];
-  const state = { projects: [], project: null, connections: [], inventory: [], operations: [], currentDelete: null, testedProvider: false, loading: false, token: sessionStorage.getItem('boxplane-token') || '' };
+  const state = { projects: [], project: null, connections: [], allConnections: [], isOperator: false, inventory: [], operations: [], currentDelete: null, testedProvider: false, loading: false, token: sessionStorage.getItem('boxplane-token') || '' };
   const terminalStates = new Set(['succeeded', 'failed', 'completed', 'cancelled', 'canceled', 'deleted']);
   const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   const pick = (obj, ...keys) => { for (const key of keys) if (obj?.[key] !== undefined && obj?.[key] !== null) return obj[key]; return undefined; };
@@ -96,6 +96,12 @@
         const next = state.projects.find(p => p.id === option.dataset.project); if (!next || next.id === state.project?.id) { $('#project-menu').classList.add('hidden'); return; }
         state.project = next; state.connections = []; state.inventory = []; $('#project-menu').classList.add('hidden'); renderInventory(); loadData();
       }));
+      state.isOperator = state.projects.some(p => p.role === 'operator');
+      $('#admin-panel').classList.toggle('hidden', !state.isOperator);
+      if (state.isOperator) {
+        try { const all = await api('/connections'); state.allConnections = Array.isArray(all) ? all : (all.items || []); renderAdminConnections(); }
+        catch (error) { state.allConnections = []; renderAdminConnections(); }
+      }
       if (state.project) { const connections = await api(`/projects/${encodeURIComponent(state.project.id)}/connections`); state.connections = Array.isArray(connections) ? connections : (connections.items || []); }
       renderProviders();
       const results = await Promise.all(state.connections.map(async c => { try { const inv = await api(`/connections/${encodeURIComponent(pick(c,'id','ID'))}/inventory`); return { connection: c, inventory: inv }; } catch (error) { return { connection: c, error }; } }));
@@ -152,6 +158,68 @@
     }
     addOperation({ id, state:'reconciling', reason:'Still waiting for a confirmed provider result. You can leave this page; the operation will remain tracked.' });
   }
+  function renderAdminConnections() {
+    const list = $('#admin-connections');
+    if (!state.allConnections.length) { list.innerHTML = `<div class="empty-state"><div class="empty-art">◈</div><h3>No connections yet</h3><p>Add a provider connection, test it, then grant it to a project.</p></div>`; return; }
+    list.innerHTML = state.allConnections.map(c => {
+      const grants = Array.isArray(c.grants) ? c.grants : [];
+      const grantChips = grants.map(project => `<span class="grant-chip">${esc(project)}<button type="button" class="chip-x" data-revoke-project="${esc(project)}" data-revoke-id="${esc(c.id)}" aria-label="Revoke ${esc(project)}">×</button></span>`).join('');
+      return `<article class="provider-card admin-card" data-connection="${esc(c.id)}"><div class="provider-badge">${esc((providerName(c)[0] || 'P').toUpperCase())}</div><div class="provider-info"><b>${esc(providerName(c))}</b><small>${esc(title(c.type))} · ${esc(c.endpoint || 'no endpoint')} · ${esc(c.source === 'env' ? 'server config' : 'runtime')}</small><div class="provider-capabilities">${(c.capabilities || []).map(x => `<span class="capability">${esc(title(x))}</span>`).join('') || '<span class="capability">No capabilities reported</span>'}</div>
+        <div class="grant-row"><span class="grant-label">Grants:</span>${grantChips || '<span class="grant-none">none</span>'}<span class="grant-add"><input type="text" placeholder="project id" aria-label="Project to grant"><button type="button" class="text-button" data-grant-id="${esc(c.id)}">Grant</button></span></div></div><div class="admin-actions">${c.source === 'api' ? `<button type="button" class="small-action" data-remove-id="${esc(c.id)}" title="Remove connection">⌫</button>` : ''}</div></article>`;
+    }).join('');
+    $$('#admin-connections [data-grant-id]').forEach(button => button.addEventListener('click', async () => {
+      const input = button.parentElement.querySelector('input');
+      const project = input.value.trim();
+      if (!project) { toast('Enter a project id first.', true); return; }
+      try { await api(`/projects/${encodeURIComponent(project)}/connections/${encodeURIComponent(button.dataset.grantId)}`, { method: 'PUT' }); toast(`Granted to ${project}.`, false, 'Connection granted'); await loadData(); }
+      catch (error) { toast(error.message, true, 'Grant failed'); }
+    }));
+    $$('#admin-connections [data-revoke-project]').forEach(button => button.addEventListener('click', async () => {
+      try { await api(`/projects/${encodeURIComponent(button.dataset.revokeProject)}/connections/${encodeURIComponent(button.dataset.revokeId)}`, { method: 'DELETE' }); toast(`Revoked from ${button.dataset.revokeProject}.`, false, 'Grant revoked'); await loadData(); }
+      catch (error) { toast(error.message, true, 'Revoke failed'); }
+    }));
+    $$('#admin-connections [data-remove-id]').forEach(button => button.addEventListener('click', async () => {
+      if (!confirm('Remove this connection? Members lose access immediately.')) return;
+      try { await api(`/connections/${encodeURIComponent(button.dataset.removeId)}`, { method: 'DELETE' }); toast('Connection removed.', false, 'Connection removed'); await loadData(); }
+      catch (error) { toast(error.message, true, 'Remove failed'); }
+    }));
+  }
+  function connectionSpecFromForm(form, includeToken) {
+    const data = new FormData(form);
+    const jsonField = value => { const raw = (data.get(value) || '').trim(); if (!raw) return undefined; try { return JSON.parse(raw); } catch { throw new Error(`${value} must be valid JSON`); } };
+    const spec = { type: data.get('type'), name: data.get('name') || undefined, tokenEnv: data.get('tokenEnv') || undefined, url: data.get('url') || undefined, path: data.get('path') || undefined, projectID: data.get('projectID') || undefined, templates: jsonField('templates'), resources: jsonField('resources') };
+    const id = (data.get('id') || '').trim();
+    if (id) spec.id = id;
+    for (const key of Object.keys(spec)) if (spec[key] === undefined) delete spec[key];
+    if (includeToken) { const token = (data.get('token') || '').trim(); if (token) spec.token = token; }
+    return spec;
+  }
+  async function testConnection(form) {
+    clearError($('#connection-error'));
+    const result = $('#connection-test-result');
+    result.classList.remove('hidden');
+    result.innerHTML = '<span class="spinner"></span> Testing connection…';
+    try {
+      const spec = connectionSpecFromForm(form, true);
+      const response = await api('/connections/test', { method: 'POST', body: JSON.stringify(spec) });
+      const steps = (response.steps || []).map(step => `<li class="${step.status === 'pass' ? 'pass' : 'fail'}">${esc(title(step.name))}: ${esc(step.status)}${step.detail ? ` — ${esc(step.detail)}` : ''}</li>`).join('');
+      result.innerHTML = `<ul class="test-steps">${steps}</ul>${response.inventoryItems !== undefined ? `<p class="form-hint">Inventory: ${response.inventoryItems} item(s)${response.inventoryHasMore ? ' on the first page' : ''}.</p>` : ''}`;
+    } catch (error) { result.classList.add('hidden'); showError($('#connection-error'), error); }
+  }
+  async function saveConnection(event) {
+    event.preventDefault(); clearError($('#connection-error'));
+    const form = event.currentTarget, submit = $('#connection-submit');
+    submit.disabled = true; submit.innerHTML = '<span class="spinner"></span> Saving…';
+    try {
+      const spec = connectionSpecFromForm(form, false);
+      const response = await api('/connections', { method: 'POST', body: JSON.stringify(spec) });
+      $('#connection-dialog').close(); form.reset();
+      toast(`Connection ${response.id} saved. Grant it to a project to make it usable.`, false, 'Connection saved');
+      await loadData();
+    } catch (error) { showError($('#connection-error'), error); }
+    finally { submit.disabled = false; submit.innerHTML = 'Save connection <span>→</span>'; }
+  }
+
   function switchPage(page) { const inventory = page !== 'providers'; $('#inventory-page').classList.toggle('hidden', !inventory); $('#providers-page').classList.toggle('hidden', inventory); $$('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.page === (inventory ? 'inventory' : 'providers'))); $('#crumb').textContent = inventory ? 'Sandboxes' : 'Providers'; history.replaceState(null,'',inventory ? '#inventory' : '#providers'); }
   function init() {
     $$('.nav-item').forEach(a => a.addEventListener('click', e => { e.preventDefault(); switchPage(a.dataset.page); }));
@@ -162,6 +230,11 @@
     $('#token-button').addEventListener('click', () => { $('#token-form').elements.token.value = state.token; $('#token-dialog').showModal(); });
     $('#token-form').addEventListener('submit', e => { e.preventDefault(); state.token = new FormData(e.currentTarget).get('token').trim(); sessionStorage.setItem('boxplane-token', state.token); location.reload(); });
     $$('[data-close]').forEach(b => b.addEventListener('click', () => { if (b.dataset.close !== 'token-dialog' || state.token) $(`#${b.dataset.close}`).close(); }));
+    $('#open-add-connection').addEventListener('click', () => { clearError($('#connection-error')); $('#connection-test-result').classList.add('hidden'); $('#connection-dialog').showModal(); });
+    $('#connection-type').addEventListener('change', e => { const type = e.target.value; $('#field-url').classList.toggle('hidden', type === 'fixture'); $('#field-path').classList.toggle('hidden', type !== 'fixture'); $('#field-project-id').classList.toggle('hidden', type !== 'differently'); });
+    $('#connection-test').addEventListener('click', () => testConnection($('#connection-form')));
+    $('#connection-form').addEventListener('submit', saveConnection);
+    $('#connection-dialog').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
     $('#refresh-button').addEventListener('click', loadData); $('#sync-button').addEventListener('click', loadData); $('#provider-refresh').addEventListener('click', loadData); $('#search-input').addEventListener('input', renderInventory); $('#filter-select').addEventListener('change', renderInventory);
     $('#clear-operations').addEventListener('click', () => { state.operations = state.operations.filter(o => !terminalStates.has(normal(o.state).replaceAll(' ', ''))); renderOperations(); });
     $('#create-dialog').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); }); $('#delete-dialog').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); }); $('#token-dialog').addEventListener('click', e => { if (e.target === e.currentTarget && state.token) e.currentTarget.close(); });

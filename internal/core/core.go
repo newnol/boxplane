@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -227,6 +228,12 @@ func (s *Service) persistLocked() error {
 	}
 	if err = os.Rename(tmp, s.cfg.StorePath); err != nil {
 		return err
+	}
+	// Directory fsync is unsupported on Windows (Sync on a directory handle
+	// fails with Access denied); the fsynced file above already carries the
+	// data, so the rename is durable without it there.
+	if runtime.GOOS == "windows" {
+		return nil
 	}
 	dir, err := os.Open(filepath.Dir(s.cfg.StorePath))
 	if err == nil {
@@ -719,6 +726,20 @@ func (s *Service) Inventory(connection string) InventorySnapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.db.Inventory[connection]
+}
+
+// ManagedOnConnection counts non-deleted sandboxes routed to a connection.
+// The API refuses removing a connection while any remain.
+func (s *Service) ManagedOnConnection(connection string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, sb := range s.db.Sandboxes {
+		if sb.ConnectionID == connection && sb.Runtime != RuntimeDeleted {
+			n++
+		}
+	}
+	return n
 }
 
 func (s *Service) RequestDelete(ctx context.Context, actor, project, sandboxID, idempotencyKey string) (Operation, error) {

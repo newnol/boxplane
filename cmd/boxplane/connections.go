@@ -1,15 +1,16 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 
+	"github.com/newnol/boxplane/internal/connections"
 	"github.com/newnol/boxplane/internal/core"
 	"github.com/newnol/boxplane/internal/dockercloud"
-	"github.com/newnol/boxplane/internal/httpapi"
 	"github.com/newnol/boxplane/internal/providers"
 )
 
@@ -20,109 +21,157 @@ type connectionConfig struct {
 	Resources                                      map[string]dockercloud.Resources
 }
 
-type router map[string]core.Provider
-
-func (r router) selectProvider(ctx context.Context) (core.Provider, error) {
-	p := r[core.ConnectionID(ctx)]
-	if p == nil {
-		return nil, fmt.Errorf("unknown provider connection %q", core.ConnectionID(ctx))
-	}
-	return p, nil
-}
-func (r router) Capabilities(ctx context.Context) (core.Capabilities, error) {
-	p, err := r.selectProvider(ctx)
-	if err != nil {
-		return core.Capabilities{}, err
-	}
-	return p.Capabilities(ctx)
-}
-func (r router) ListInventory(ctx context.Context, cursor string) (core.InventoryPage, error) {
-	p, err := r.selectProvider(ctx)
-	if err != nil {
-		return core.InventoryPage{}, err
-	}
-	return p.ListInventory(ctx, cursor)
-}
-func (r router) Create(ctx context.Context, req core.ProviderCreateRequest) (core.ProviderSandbox, error) {
-	p, err := r.selectProvider(ctx)
-	if err != nil {
-		return core.ProviderSandbox{}, err
-	}
-	return p.Create(ctx, req)
-}
-func (r router) Lookup(ctx context.Context, operation string) (core.ProviderSandbox, bool, error) {
-	p, err := r.selectProvider(ctx)
-	if err != nil {
-		return core.ProviderSandbox{}, false, err
-	}
-	return p.Lookup(ctx, operation)
-}
-func (r router) Delete(ctx context.Context, id string) error {
-	p, err := r.selectProvider(ctx)
-	if err != nil {
-		return err
-	}
-	return p.Delete(ctx, id)
-}
-func (r router) Action(ctx context.Context, id string, action core.Action) (core.ProviderSandbox, error) {
-	p, err := r.selectProvider(ctx)
-	if err != nil {
-		return core.ProviderSandbox{}, err
-	}
-	return p.Action(ctx, id, action)
-}
-
-func configuredProviders() (core.Provider, []httpapi.ConnectionInfo, error) {
-	raw := os.Getenv("BOXPLANE_CONNECTIONS")
-	if raw == "" {
-		p, c, err := configuredProvider()
-		return router{c.ID: p}, []httpapi.ConnectionInfo{c}, err
-	}
-	var entries []connectionConfig
-	if err := json.Unmarshal([]byte(raw), &entries); err != nil {
-		return nil, nil, err
-	}
-	if len(entries) == 0 {
-		return nil, nil, errors.New("configure at least one connection")
-	}
-	routes := router{}
-	var infos []httpapi.ConnectionInfo
-	fixturePaths := map[string]bool{}
-	for _, c := range entries {
-		if c.ID == "" || routes[c.ID] != nil || len(c.Projects) == 0 {
-			return nil, nil, errors.New("each connection requires a unique ID and allowed projects")
+// connectionFactory builds a provider for one connection record. A non-empty
+// token (used transiently by connection tests) overrides the TokenEnv lookup.
+func connectionFactory(rec connections.Record, token string, getenv func(string) string) (core.Provider, []string, error) {
+	resolveToken := func() (string, error) {
+		if token != "" {
+			return token, nil
 		}
-		var p core.Provider
-		var err error
-		caps := []string{"create", "lookup", "delete", "start", "stop"}
-		switch c.Type {
-		case "fixture":
-			if c.Path == "" || fixturePaths[c.Path] {
-				return nil, nil, errors.New("each fixture needs a distinct path")
-			}
-			fixturePaths[c.Path] = true
-			p, err = providers.NewFileFixture(c.Path)
-			caps = append(caps, "resume")
-		case "differently":
-			p, err = providers.NewDifferently(providers.DifferentlyConfig{BaseURL: c.URL, Token: os.Getenv(c.TokenEnv), ProjectID: c.ProjectID})
-			caps = append(caps, "resume")
-		case "dockercloud":
-			p, err = dockercloud.New(dockercloud.Config{BaseURL: c.URL, AccessToken: os.Getenv(c.TokenEnv), TemplateImages: c.Templates, TemplateResources: c.Resources})
-		default:
-			return nil, nil, fmt.Errorf("unsupported provider type for %s", c.ID)
+		if rec.TokenEnv == "" {
+			return "", errors.New("tokenEnv is required for this connection type")
 		}
+		v := strings.TrimSpace(getenv(rec.TokenEnv))
+		if v == "" {
+			return "", fmt.Errorf("token environment variable %s is not set", rec.TokenEnv)
+		}
+		return v, nil
+	}
+	switch rec.Type {
+	case "fixture":
+		if rec.Path == "" {
+			return nil, nil, errors.New("fixture connection requires a path")
+		}
+		p, err := providers.NewFileFixture(rec.Path)
+		return p, []string{"create", "lookup", "delete", "start", "stop", "resume"}, err
+	case "differently":
+		token, err := resolveToken()
 		if err != nil {
-			return nil, nil, fmt.Errorf("connection %s: %w", c.ID, err)
+			return nil, nil, err
 		}
-		routes[c.ID] = p
-		if c.Name == "" {
-			c.Name = c.ID
+		p, err := providers.NewDifferently(providers.DifferentlyConfig{BaseURL: rec.URL, Token: token, ProjectID: rec.ProviderProjectID})
+		return p, []string{"create", "lookup", "delete", "start", "stop", "resume"}, err
+	case "dockercloud":
+		token, err := resolveToken()
+		if err != nil {
+			return nil, nil, err
 		}
-		info := httpapi.ConnectionInfo{ID: c.ID, Name: c.Name, Type: c.Type, Capabilities: caps, Status: "configured", Projects: map[string]bool{}}
-		for _, id := range c.Projects {
-			info.Projects[id] = true
-		}
-		infos = append(infos, info)
+		p, err := dockercloud.New(dockercloud.Config{BaseURL: rec.URL, AccessToken: token, TemplateImages: rec.Templates, TemplateResources: rec.Resources})
+		return p, []string{"create", "lookup", "delete", "start", "stop"}, err
+	default:
+		return nil, nil, fmt.Errorf("unsupported provider type %q", rec.Type)
 	}
-	return routes, infos, nil
 }
+
+// connectionsStorePath defaults to a file next to the control plane state so
+// runtime connections survive restarts together with queued work.
+func connectionsStorePath(statePath string) string {
+	if v := os.Getenv("BOXPLANE_CONNECTIONS_STATE_PATH"); v != "" {
+		return v
+	}
+	return filepath.Join(filepath.Dir(statePath), "connections.json")
+}
+
+// configuredStore loads the runtime connection store and registers the
+// connections declared by server configuration as env-managed records.
+func configuredStore(statePath string) (*connections.Store, error) {
+	store, err := connections.Open(connectionsStorePath(statePath), os.Getenv, connectionFactory)
+	if err != nil {
+		return nil, err
+	}
+	if raw := os.Getenv("BOXPLANE_CONNECTIONS"); raw != "" {
+		var entries []connectionConfig
+		if err := jsonUnmarshal(raw, &entries); err != nil {
+			return nil, err
+		}
+		if len(entries) == 0 {
+			return nil, errors.New("configure at least one connection")
+		}
+		seen := map[string]bool{}
+		fixturePaths := map[string]bool{}
+		for _, c := range entries {
+			if c.ID == "" || seen[c.ID] || len(c.Projects) == 0 {
+				return nil, errors.New("each connection requires a unique ID and allowed projects")
+			}
+			seen[c.ID] = true
+			if c.Type == "fixture" {
+				if c.Path == "" || fixturePaths[c.Path] {
+					return nil, errors.New("each fixture needs a distinct path")
+				}
+				fixturePaths[c.Path] = true
+			}
+			if err := store.RegisterEnv(connections.Record{
+				ID: c.ID, Name: c.Name, Type: c.Type, URL: c.URL, TokenEnv: c.TokenEnv,
+				Path: c.Path, ProviderProjectID: c.ProjectID, Projects: c.Projects,
+				Templates: c.Templates, Resources: c.Resources,
+			}); err != nil {
+				return nil, fmt.Errorf("connection %s: %w", c.ID, err)
+			}
+		}
+		return store, nil
+	}
+	rec, err := singleProviderRecord()
+	if err != nil {
+		return nil, err
+	}
+	if err := store.RegisterEnv(rec); err != nil {
+		return nil, err
+	}
+	return store, nil
+}
+
+func singleProviderRecord() (connections.Record, error) {
+	switch strings.ToLower(os.Getenv("BOXPLANE_PROVIDER")) {
+	case "fixture":
+		path := os.Getenv("BOXPLANE_FIXTURE_PATH")
+		if path == "" {
+			path = "./boxplane-fixture.json"
+		}
+		return connections.Record{ID: envDefault("BOXPLANE_CONNECTION_ID", "fixture"), Name: "Local fixture", Type: "fixture", Path: path}, nil
+	case "differently":
+		return connections.Record{ID: envDefault("BOXPLANE_CONNECTION_ID", "differently"), Name: "Differently", Type: "differently", URL: os.Getenv("DIFFERENTLY_URL"), TokenEnv: "DIFFERENTLY_TOKEN", ProviderProjectID: os.Getenv("DIFFERENTLY_PROJECT_ID")}, nil
+	case "dockercloud":
+		return connections.Record{
+			ID: envDefault("BOXPLANE_CONNECTION_ID", "docker-cloud"), Name: "Docker Cloud", Type: "dockercloud",
+			URL: envDefault("DOCKER_CLOUD_API_URL", dockercloud.DefaultBaseURL), TokenEnv: "DOCKER_SANDBOXES_ACCESS_TOKEN",
+			Templates: envJSONMap("BOXPLANE_DOCKER_TEMPLATE_IMAGES"), Resources: envResources("BOXPLANE_DOCKER_TEMPLATE_RESOURCES"),
+		}, nil
+	default:
+		return connections.Record{}, &configError{"BOXPLANE_PROVIDER must be explicitly set to fixture, differently, or dockercloud"}
+	}
+}
+
+func envDefault(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func envJSONMap(key string) map[string]string {
+	var m map[string]string
+	if raw := os.Getenv(key); raw != "" {
+		if err := jsonUnmarshal(raw, &m); err != nil {
+			return nil
+		}
+	}
+	return m
+}
+
+func envResources(key string) map[string]dockercloud.Resources {
+	var m map[string]dockercloud.Resources
+	if raw := os.Getenv(key); raw != "" {
+		if err := jsonUnmarshal(raw, &m); err != nil {
+			return nil
+		}
+	}
+	return m
+}
+
+func jsonUnmarshal(raw string, v any) error {
+	return json.Unmarshal([]byte(raw), v)
+}
+
+type configError struct{ message string }
+
+func (e *configError) Error() string { return e.message }

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/newnol/boxplane/internal/connections"
 	"github.com/newnol/boxplane/internal/core"
 	"github.com/newnol/boxplane/internal/worker"
 )
@@ -21,16 +22,17 @@ func TestRestartRoutesQueuedCreatesToDistinctProviders(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("BOXPLANE_CONNECTIONS", string(raw))
-	routes, _, err := configuredProviders()
+	providers, err := configuredStore(filepath.Join(dir, "state.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg := core.Config{StorePath: filepath.Join(dir, "state")}
-	s, err := core.NewService(cfg, routes)
+	s, err := core.NewService(cfg, providers)
 	if err != nil {
 		t.Fatal(err)
 	}
 	expected := map[string]string{}
+	operationIDs := map[string]string{}
 	for _, c := range entries {
 		req := core.CreateSandboxRequest{ActorID: "tester", ProjectID: c.Projects[0], ConnectionID: c.ID, TemplateVersion: "v1", IdempotencyKey: "001"}
 		result, err := s.CreateSandbox(context.Background(), req)
@@ -38,12 +40,14 @@ func TestRestartRoutesQueuedCreatesToDistinctProviders(t *testing.T) {
 			t.Fatal(err)
 		}
 		expected[c.ID] = result.Sandbox.ID
+		operationIDs[c.ID] = result.Operation.ID
 	}
-	routes, _, err = configuredProviders()
+	// Simulate a restart: rebuild providers and the service from disk.
+	providers, err = configuredStore(filepath.Join(dir, "state.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err = core.NewService(cfg, routes)
+	s, err = core.NewService(cfg, providers)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,11 +56,25 @@ func TestRestartRoutesQueuedCreatesToDistinctProviders(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); worker.Run(ctx, s, time.Millisecond*10) }()
 	defer func() { cancel(); <-done }()
-	for len(s.PendingOperations()) > 0 {
-		select {
-		case <-ctx.Done():
-			t.Fatal("recovery timed out")
-		case <-time.After(10 * time.Millisecond):
+	// An executing lease is not "pending" work, so also wait for each
+	// operation to reach a terminal state before asserting on inventory.
+	for _, c := range entries {
+		for {
+			op, err := s.GetOperationForProject("tester", c.Projects[0], operationIDs[c.ID], true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if op.State == core.OperationSucceeded || op.State == core.OperationFailed {
+				if op.State != core.OperationSucceeded {
+					t.Fatalf("%s create did not succeed: %+v", c.ID, op)
+				}
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal("recovery timed out")
+			case <-time.After(10 * time.Millisecond):
+			}
 		}
 	}
 	for _, c := range entries {
@@ -70,5 +88,45 @@ func TestRestartRoutesQueuedCreatesToDistinctProviders(t *testing.T) {
 	}
 	if _, err := s.SyncInventory(ctx, "wrong"); err == nil {
 		t.Fatal("unconfigured backend accepted")
+	}
+}
+
+// Env-configured connections must not be persisted into the runtime registry,
+// and a runtime connection survives the restart with its grants.
+func TestRuntimeConnectionSurvivesRestartAlongsideEnvConnections(t *testing.T) {
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, "state.json")
+	entries := []connectionConfig{{ID: "east", Type: "fixture", Path: filepath.Join(dir, "east"), Projects: []string{"alpha"}}}
+	raw, err := json.Marshal(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BOXPLANE_CONNECTIONS", string(raw))
+	providers, err := configuredStore(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := providers.Add(connections.Record{ID: "api-team", Type: "fixture", Path: filepath.Join(dir, "api-fixture")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.ID != "api-team" {
+		t.Fatalf("record=%+v", rec)
+	}
+	if err := providers.Grant("alpha", "api-team"); err != nil {
+		t.Fatal(err)
+	}
+	providers, err = configuredStore(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !providers.HasGrant("alpha", "api-team") {
+		t.Fatal("runtime grant lost across restart")
+	}
+	if _, err := providers.Get("east"); err != nil {
+		t.Fatalf("env connection missing after restart: %v", err)
+	}
+	if err := providers.Remove("east"); err == nil {
+		t.Fatal("env connection must not be removable")
 	}
 }
