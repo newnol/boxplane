@@ -24,6 +24,8 @@ window.BP = window.BP || {};
 
   const providerName = connection => connection.name || title(connection.type || 'Provider');
 
+  const asList = data => (Array.isArray(data) ? data : (data.items || []));
+
   const setHealth = ok => {
     for (const id of ['health-dot', 'footer-dot', 'footer-dot-2', 'footer-dot-3']) {
       const dot = $(`#${id}`);
@@ -56,15 +58,18 @@ window.BP = window.BP || {};
     list.innerHTML = visible.map(op => {
       const status = normal(op.state);
       const busy = !terminalStates.has(status.replaceAll(' ', ''));
+      const symbol = op.action === 'delete' ? BP.util.icons.trash : BP.util.icons.plus;
+      const reason = op.reason ? `<span class="op-reason">${esc(op.reason)}</span>` : '';
+      const spinner = busy ? '<span class="spinner" aria-hidden="true"></span>' : '';
       return `<article class="operation-item">
-        <span class="op-symbol" aria-hidden="true">${op.action === 'delete' ? BP.util.icons.trash : BP.util.icons.plus}</span>
+        <span class="op-symbol" aria-hidden="true">${symbol}</span>
         <div class="op-main">
           <b>${esc(title(op.action))} ${esc(op.sandboxId || 'sandbox')}</b>
           <small>Operation ${esc(op.id || '—')} · Updated ${esc(date(op.updatedAt))}</small>
-          ${op.reason ? `<span class="op-reason">${esc(op.reason)}</span>` : ''}
+          ${reason}
         </div>
         <span class="pill ${esc(status.replaceAll(' ', '-'))}">${esc(title(op.state))}</span>
-        ${busy ? '<span class="spinner" aria-hidden="true"></span>' : ''}
+        ${spinner}
       </article>`;
     }).join('');
   }
@@ -74,21 +79,10 @@ window.BP = window.BP || {};
     for (let i = 0; i < 50; i++) {
       await new Promise(resolve => setTimeout(resolve, 1800));
       try {
-        const data = await api(`/operations/${encodeURIComponent(id)}?projectId=${encodeURIComponent(projectId || '')}`);
-        const raw = data.operation || data;
-        const op = {
-          id: pick(raw, 'id', 'ID') || id,
-          sandboxId: pick(raw, 'sandboxId', 'SandboxID'),
-          action: pick(raw, 'action', 'Action'),
-          state: pick(raw, 'state', 'State'),
-          reason: pick(raw, 'reason', 'Reason'),
-          updatedAt: pick(raw, 'updatedAt', 'UpdatedAt') || new Date().toISOString(),
-          projectId,
-        };
+        const op = await fetchOperation(id, projectId);
         addOperation(op);
         if (terminalStates.has(normal(op.state).replaceAll(' ', ''))) {
-          if (normal(op.state).includes('fail')) toast(op.reason || 'The operation failed. Review its status for details.', true, `${title(op.action || 'Sandbox')} failed`);
-          else toast(`${title(op.action || 'Sandbox')} operation finished.`, false, 'Operation complete');
+          notifyOperationDone(op);
           await loadData();
           return;
         }
@@ -100,16 +94,41 @@ window.BP = window.BP || {};
     addOperation({ id, state: 'reconciling', reason: 'Still waiting for a confirmed provider result. You can leave this page; the operation will remain tracked.' });
   }
 
+  async function fetchOperation(id, projectId) {
+    const data = await api(`/operations/${encodeURIComponent(id)}?projectId=${encodeURIComponent(projectId || '')}`);
+    const raw = data.operation || data;
+    return {
+      id: pick(raw, 'id', 'ID') || id,
+      sandboxId: pick(raw, 'sandboxId', 'SandboxID'),
+      action: pick(raw, 'action', 'Action'),
+      state: pick(raw, 'state', 'State'),
+      reason: pick(raw, 'reason', 'Reason'),
+      updatedAt: pick(raw, 'updatedAt', 'UpdatedAt') || new Date().toISOString(),
+      projectId,
+    };
+  }
+
+  function notifyOperationDone(op) {
+    if (normal(op.state).includes('fail')) {
+      toast(op.reason || 'The operation failed. Review its status for details.', true, `${title(op.action || 'Sandbox')} failed`);
+    } else {
+      toast(`${title(op.action || 'Sandbox')} operation finished.`, false, 'Operation complete');
+    }
+  }
+
   /* ---------- Project switcher ---------- */
 
   function renderProjectSwitcher() {
+    const { esc } = BP.util;
     const menu = $('#project-menu');
     if (!menu) return;
-    const { esc } = BP.util;
-    menu.innerHTML = state.projects.map(p =>
-      `<button class="project-option" role="option" aria-selected="${p.id === state.project?.id}" data-project="${esc(p.id)}">
-        <span>${esc(p.name || p.id)}</span><small>${esc(title(p.role || 'member'))}</small>
-      </button>`).join('');
+    menu.innerHTML = state.projects.map(p => {
+      const selected = p.id === state.project?.id;
+      const role = esc(title(p.role || 'member'));
+      return `<button class="project-option" role="option" aria-selected="${selected}" data-project="${esc(p.id)}">
+        <span>${esc(p.name || p.id)}</span><small>${role}</small>
+      </button>`;
+    }).join('');
     menu.classList.toggle('hidden', state.projects.length <= 1);
     $('#project-switch').setAttribute('aria-expanded', 'false');
     $('#project-name').textContent = state.project?.name || 'No project';
@@ -123,11 +142,77 @@ window.BP = window.BP || {};
       state.connections = [];
       state.inventory = [];
       BP.renderInventory();
-      loadData();
+      void loadData(); // loadData handles its own errors and loading guard
     }));
   }
 
   /* ---------- Data loading ---------- */
+
+  async function loadOperatorSections() {
+    try {
+      state.allConnections = asList(await api('/connections'));
+    } catch {
+      state.allConnections = [];
+    }
+    BP.renderAdminConnections();
+    try {
+      state.users = asList(await api('/users'));
+    } catch {
+      state.users = []; // a failed listing is not fatal; show the empty list
+    }
+    await BP.renderUsers();
+  }
+
+  async function loadProjectConnections() {
+    if (!state.project) return;
+    state.connections = asList(await api(`/projects/${encodeURIComponent(state.project.id)}/connections`));
+  }
+
+  async function fetchConnectionInventory(connection) {
+    try {
+      const inventory = await api(`/connections/${encodeURIComponent(pick(connection, 'id', 'ID'))}/inventory`);
+      return { connection, inventory };
+    } catch (error) {
+      return { connection, error };
+    }
+  }
+
+  function normalizeInventory(results) {
+    return results.flatMap(r => (pick(r.inventory, 'items', 'Items') || []).map(x => {
+      const nativeId = pick(x, 'nativeId', 'NativeID');
+      const sandboxId = pick(x, 'sandboxId', 'SandboxID');
+      return {
+        ...x,
+        id: sandboxId || nativeId || pick(x, 'id', 'ID'),
+        sandboxId,
+        nativeId,
+        name: pick(x, 'name', 'Name'),
+        state: pick(x, 'state', 'State'),
+        managed: !!pick(x, 'managed', 'Managed'),
+        observedAt: pick(x, 'observedAt', 'ObservedAt'),
+        connectionId: pick(x, 'connectionId', 'ConnectionID') || pick(r.connection, 'id', 'ID'),
+        providerName: providerName(r.connection),
+      };
+    }));
+  }
+
+  function syncFootText(errorCount) {
+    if (!errorCount) return 'Snapshot time reported by connected providers';
+    const plural = errorCount > 1 ? 's' : '';
+    return `${errorCount} provider inventory request${plural} failed`;
+  }
+
+  function renderSyncSummary(results) {
+    const { date } = BP.util;
+    const times = results.map(r => pick(r.inventory, 'syncedAt', 'SyncedAt')).filter(Boolean).sort((a, b) => new Date(b) - new Date(a));
+    $('#sync-value').textContent = times.length ? date(times[0]) : 'No snapshot yet';
+    const errors = results.filter(r => r.error || pick(r.inventory, 'stale', 'Stale') || pick(r.inventory, 'error', 'Error'));
+    $('#sync-foot').textContent = syncFootText(errors.length);
+    if (errors.length) {
+      const detail = errors.map(r => `${providerName(r.connection)}: ${r.error?.message || pick(r.inventory, 'error', 'Error') || 'showing a stale snapshot'}`).join(' · ');
+      toast(detail, true, 'Inventory may be stale');
+    }
+  }
 
   async function loadData() {
     if (state.loading) return;
@@ -138,70 +223,22 @@ window.BP = window.BP || {};
         $('#token-dialog').showModal();
         throw new Error('Enter your Boxplane API bearer token to continue.');
       }
-      const projects = await api('/projects');
-      state.projects = Array.isArray(projects) ? projects : (projects.items || []);
+      state.projects = asList(await api('/projects'));
       if (!state.project && state.projects.length) state.project = state.projects[0];
       renderProjectSwitcher();
 
       state.isOperator = state.projects.some(p => p.role === 'operator');
       $('#admin-panel')?.classList.toggle('hidden', !state.isOperator);
       $('#nav-users')?.classList.toggle('hidden', !state.isOperator);
+      if (state.isOperator) await loadOperatorSections();
 
-      if (state.isOperator) {
-        try {
-          const all = await api('/connections');
-          state.allConnections = Array.isArray(all) ? all : (all.items || []);
-        } catch { state.allConnections = []; }
-        BP.renderAdminConnections();
-        try {
-          const all = await api('/users');
-          state.users = Array.isArray(all) ? all : (all.items || []);
-        } catch { state.users = []; } // a failed listing is not fatal; show the empty list
-        await BP.renderUsers();
-      }
-
-      if (state.project) {
-        const connections = await api(`/projects/${encodeURIComponent(state.project.id)}/connections`);
-        state.connections = Array.isArray(connections) ? connections : (connections.items || []);
-      }
+      await loadProjectConnections();
       BP.renderProviders();
 
-      const results = await Promise.all(state.connections.map(async c => {
-        try {
-          const inv = await api(`/connections/${encodeURIComponent(pick(c, 'id', 'ID'))}/inventory`);
-          return { connection: c, inventory: inv };
-        } catch (error) {
-          return { connection: c, error };
-        }
-      }));
-      state.inventory = results.flatMap(r => (pick(r.inventory, 'items', 'Items') || []).map(x => {
-        const nativeId = pick(x, 'nativeId', 'NativeID');
-        const sandboxId = pick(x, 'sandboxId', 'SandboxID');
-        return {
-          ...x,
-          id: sandboxId || nativeId || pick(x, 'id', 'ID'),
-          sandboxId,
-          nativeId,
-          name: pick(x, 'name', 'Name'),
-          state: pick(x, 'state', 'State'),
-          managed: !!pick(x, 'managed', 'Managed'),
-          observedAt: pick(x, 'observedAt', 'ObservedAt'),
-          connectionId: pick(x, 'connectionId', 'ConnectionID') || pick(r.connection, 'id', 'ID'),
-          providerName: providerName(r.connection),
-        };
-      }));
+      const results = await Promise.all(state.connections.map(fetchConnectionInventory));
+      state.inventory = normalizeInventory(results);
       BP.renderInventory();
-
-      const { date } = BP.util;
-      const times = results.map(r => pick(r.inventory, 'syncedAt', 'SyncedAt')).filter(Boolean).sort((a, b) => new Date(b) - new Date(a));
-      $('#sync-value').textContent = times.length ? date(times[0]) : 'No snapshot yet';
-      const errors = results.filter(r => r.error || pick(r.inventory, 'stale', 'Stale') || pick(r.inventory, 'error', 'Error'));
-      $('#sync-foot').textContent = errors.length
-        ? `${errors.length} provider inventory request${errors.length > 1 ? 's' : ''} failed`
-        : 'Snapshot time reported by connected providers';
-      if (errors.length) {
-        toast(errors.map(r => `${providerName(r.connection)}: ${r.error?.message || pick(r.inventory, 'error', 'Error') || 'showing a stale snapshot'}`).join(' · '), true, 'Inventory may be stale');
-      }
+      renderSyncSummary(results);
       setHealth(true);
     } catch (error) {
       setHealth(false);

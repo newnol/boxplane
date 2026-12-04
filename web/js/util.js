@@ -7,9 +7,8 @@ window.BP = window.BP || {};
   const $ = (s, root = document) => root.querySelector(s);
   const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 
-  const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => (
-    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]
-  ));
+  const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => HTML_ESCAPES[ch]);
 
   const pick = (obj, ...keys) => {
     for (const key of keys) if (obj?.[key] !== undefined && obj?.[key] !== null) return obj[key];
@@ -22,9 +21,8 @@ window.BP = window.BP || {};
   const date = value => {
     if (!value) return '—';
     const d = new Date(value);
-    return Number.isNaN(+d)
-      ? esc(value)
-      : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    if (Number.isNaN(+d)) return esc(value);
+    return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   };
 
   const icons = {
@@ -39,14 +37,17 @@ window.BP = window.BP || {};
     if (!region) return;
     const el = document.createElement('div');
     el.className = `toast${error ? ' error' : ''}`;
-    el.innerHTML = `<b>${esc(heading)}</b>${esc(message)}`;
+    const headingEl = document.createElement('b');
+    headingEl.textContent = heading;
+    el.append(headingEl, document.createTextNode(message));
     region.append(el);
     setTimeout(() => el.remove(), 5200);
   };
 
   const showError = (el, error) => {
     if (!el) return;
-    el.textContent = `${error.message}${error.code ? ` (${error.code})` : ''}`;
+    const codeSuffix = error.code ? ` (${error.code})` : '';
+    el.textContent = `${error.message}${codeSuffix}`;
     el.classList.remove('hidden');
   };
   const clearError = el => { if (el) { el.textContent = ''; el.classList.add('hidden'); } };
@@ -60,9 +61,13 @@ window.BP = window.BP || {};
     $('#confirm-dialog-kicker').textContent = kicker;
     $('#confirm-dialog-ok').textContent = okLabel;
     const ok = $('#confirm-dialog-ok');
+    const cleanup = () => {
+      ok.removeEventListener('click', onOk);
+      dialog.removeEventListener('cancel', onClose);
+      dialog.removeEventListener('close', onClose);
+    };
     const onOk = () => { cleanup(); dialog.close(); resolve(true); };
     const onClose = () => { cleanup(); resolve(false); };
-    const cleanup = () => { ok.removeEventListener('click', onOk); dialog.removeEventListener('cancel', onClose); dialog.removeEventListener('close', onClose); };
     ok.addEventListener('click', onOk);
     dialog.addEventListener('cancel', onClose);
     dialog.addEventListener('close', onClose);

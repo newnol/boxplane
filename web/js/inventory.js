@@ -7,6 +7,64 @@ window.BP = window.BP || {};
   const { $, $$, esc, pick, normal, title, date, icons, toast, showError, clearError } = BP.util;
   const { api, uuid } = BP;
 
+  /* ---------- Row helpers ---------- */
+
+  function lifecycleActions(st) {
+    if (st === 'running') return ['stop'];
+    if (st === 'stopped') return ['start', 'resume'];
+    return [];
+  }
+
+  function lifecycleButtons(available, connection, itemId) {
+    return available
+      .filter(action => connection?.capabilities?.includes(action))
+      .map(action => `<button type="button" class="lifecycle-button" data-id="${esc(itemId)}" data-action="${action}">${title(action)}</button>`)
+      .join('');
+  }
+
+  function actionsCell(isManaged, itemId, name, buttons) {
+    if (!isManaged || !itemId) return '<span class="external-label">No actions</span>';
+    const del = `<button class="small-action delete-button" data-id="${esc(itemId)}" data-name="${esc(name)}" title="Delete sandbox" aria-label="Delete ${esc(name)}">${icons.trash}</button>`;
+    return `<div class="row-actions">${buttons}${del}</div>`;
+  }
+
+  function emptyCopyText() {
+    const state = BP.state;
+    if (state.inventory.length) return 'Try a different search or filter.';
+    if (state.connections.length) return 'No resources appear in the current provider snapshot.';
+    return 'Ask your Boxplane operator to configure a provider connection for this project.';
+  }
+
+  function inventoryRow(x) {
+    const state = BP.state;
+    const c = state.connections.find(a => a.id === (x.connectionId || x.providerConnectionId));
+    const provider = x.providerName || (c ? BP.providerName(c) : title(x.provider || x.type || 'Provider'));
+    const nativeId = pick(x, 'nativeId', 'NativeID');
+    const itemId = pick(x, 'id', 'ID', 'sandboxId', 'SandboxID');
+    const id = nativeId || itemId || 'Resource ID unavailable';
+    const name = pick(x, 'name', 'Name') || (nativeId ? `Sandbox ${nativeId}` : `Sandbox ${itemId || ''}`);
+    const isManaged = !!pick(x, 'managed', 'Managed');
+    const st = normal(pick(x, 'state', 'State', 'status', 'Status'));
+    const buttons = lifecycleButtons(lifecycleActions(st), c, itemId);
+    const actions = actionsCell(isManaged, itemId, name, buttons);
+    const icon = isManaged ? icons.box : icons.plug;
+    const iconClass = isManaged ? '' : 'external';
+    const ownershipClass = isManaged ? 'managed-text' : '';
+    const ownership = isManaged ? 'Managed' : 'External · read-only';
+    const observed = esc(date(pick(x, 'observedAt', 'ObservedAt', 'lastSeen', 'LastSeen')));
+    return `<tr>
+        <td><div class="resource-cell">
+          <span class="resource-icon ${iconClass}" aria-hidden="true">${icon}</span>
+          <span class="resource-meta"><b>${esc(name)}</b><small>${esc(id)}</small></span>
+        </div></td>
+        <td><span class="provider-cell"><span class="provider-logo" aria-hidden="true">${esc(provider[0]?.toUpperCase() || 'P')}</span>${esc(provider)}</span></td>
+        <td><span class="pill ${esc(st.replaceAll(' ', '-'))}">${esc(title(st))}</span></td>
+        <td><span class="ownership ${ownershipClass}">${ownership}</span></td>
+        <td>${observed}</td>
+        <td>${actions}</td>
+      </tr>`;
+  }
+
   /* ---------- Rendering ---------- */
 
   function renderInventory() {
@@ -26,65 +84,38 @@ window.BP = window.BP || {};
       ? `${items.length} shown · ${state.inventory.length} total`
       : 'No resources in the current snapshot';
 
-    $('#inventory-body').innerHTML = items.map(x => {
-      const c = state.connections.find(a => a.id === (x.connectionId || x.providerConnectionId));
-      const provider = x.providerName || (c ? BP.providerName(c) : title(x.provider || x.type || 'Provider'));
-      const nativeId = pick(x, 'nativeId', 'NativeID');
-      const itemId = pick(x, 'id', 'ID', 'sandboxId', 'SandboxID');
-      const id = nativeId || itemId || 'Resource ID unavailable';
-      const name = pick(x, 'name', 'Name') || (nativeId ? `Sandbox ${nativeId}` : `Sandbox ${itemId || ''}`);
-      const isManaged = !!pick(x, 'managed', 'Managed');
-      const st = normal(pick(x, 'state', 'State', 'status', 'Status'));
-      const available = st === 'running' ? ['stop'] : st === 'stopped' ? ['start', 'resume'] : [];
-      const buttons = available
-        .filter(action => c?.capabilities?.includes(action))
-        .map(action => `<button type="button" class="lifecycle-button" data-id="${esc(itemId)}" data-action="${action}">${title(action)}</button>`)
-        .join('');
-      return `<tr>
-        <td><div class="resource-cell">
-          <span class="resource-icon ${isManaged ? '' : 'external'}" aria-hidden="true">${isManaged ? icons.box : icons.plug}</span>
-          <span class="resource-meta"><b>${esc(name)}</b><small>${esc(id)}</small></span>
-        </div></td>
-        <td><span class="provider-cell"><span class="provider-logo" aria-hidden="true">${esc(provider[0]?.toUpperCase() || 'P')}</span>${esc(provider)}</span></td>
-        <td><span class="pill ${esc(st.replaceAll(' ', '-'))}">${esc(title(st))}</span></td>
-        <td><span class="ownership ${isManaged ? 'managed-text' : ''}">${isManaged ? 'Managed' : 'External · read-only'}</span></td>
-        <td>${esc(date(pick(x, 'observedAt', 'ObservedAt', 'lastSeen', 'LastSeen')))}</td>
-        <td>${isManaged && itemId
-          ? `<div class="row-actions">${buttons}<button class="small-action delete-button" data-id="${esc(itemId)}" data-name="${esc(name)}" title="Delete sandbox" aria-label="Delete ${esc(name)}">${icons.trash}</button></div>`
-          : '<span class="external-label">No actions</span>'}</td>
-      </tr>`;
-    }).join('');
+    $('#inventory-body').innerHTML = items.map(inventoryRow).join('');
 
     const isEmpty = !items.length;
     $('#empty-state').classList.toggle('hidden', !isEmpty);
     $('.table-wrap').classList.toggle('hidden', isEmpty);
     if (isEmpty) {
-      $('#empty-copy').textContent = state.inventory.length
-        ? 'Try a different search or filter.'
-        : state.connections.length
-          ? 'No resources appear in the current provider snapshot.'
-          : 'Ask your Boxplane operator to configure a provider connection for this project.';
+      $('#empty-copy').textContent = emptyCopyText();
       $('#empty-action').textContent = '＋ Create sandbox';
     }
 
-    $$('.lifecycle-button').forEach(button => button.addEventListener('click', async () => {
-      const { id, action } = button.dataset;
-      const projectId = state.project.id;
-      button.disabled = true;
-      try {
-        const response = await api(`/sandboxes/${encodeURIComponent(id)}/actions?projectId=${encodeURIComponent(projectId)}`, {
-          method: 'POST',
-          headers: { 'Idempotency-Key': uuid() },
-          body: JSON.stringify({ action }),
-        });
-        BP.addOperation({ id: response.operationId, sandboxId: id, projectId, action, state: response.state, updatedAt: new Date().toISOString() });
-        BP.pollOperation(response.operationId, projectId);
-      } catch (error) {
-        button.disabled = false;
-        toast(error.message, true, `${title(action)} failed`);
-      }
+    $$('.lifecycle-button').forEach(button => button.addEventListener('click', () => {
+      void startLifecycle(button);
     }));
     $$('.delete-button').forEach(btn => btn.addEventListener('click', () => confirmDelete(btn.dataset.id, btn.dataset.name)));
+  }
+
+  async function startLifecycle(button) {
+    const { id, action } = button.dataset;
+    const projectId = BP.state.project.id;
+    button.disabled = true;
+    try {
+      const response = await api(`/sandboxes/${encodeURIComponent(id)}/actions?projectId=${encodeURIComponent(projectId)}`, {
+        method: 'POST',
+        headers: { 'Idempotency-Key': uuid() },
+        body: JSON.stringify({ action }),
+      });
+      BP.addOperation({ id: response.operationId, sandboxId: id, projectId, action, state: response.state, updatedAt: new Date().toISOString() });
+      void BP.pollOperation(response.operationId, projectId);
+    } catch (error) {
+      button.disabled = false;
+      toast(error.message, true, `${title(action)} failed`);
+    }
   }
 
   /* ---------- Create ---------- */
@@ -117,8 +148,8 @@ window.BP = window.BP || {};
       const sandboxId = pick(response, 'sandboxId', 'SandboxID');
       BP.addOperation({ id: opId, sandboxId, projectId: state.project.id, action: 'create', state: pick(response, 'state', 'State') || 'queued', updatedAt: new Date().toISOString() });
       toast('Track provisioning progress in Recent operations.', false, 'Sandbox request queued');
-      BP.pollOperation(opId, state.project.id);
-      setTimeout(BP.loadData, 1800);
+      void BP.pollOperation(opId, state.project.id);
+      setTimeout(() => { void BP.loadData(); }, 1800);
     } catch (error) {
       showError($('#create-error'), error);
     } finally {
@@ -152,14 +183,16 @@ window.BP = window.BP || {};
       const projectId = state.project?.id;
       if (opId) {
         BP.addOperation({ id: opId, sandboxId: target.id, projectId, action: 'delete', state: pick(response, 'state', 'State') || 'queued', updatedAt: new Date().toISOString() });
-        BP.pollOperation(opId, projectId);
+        void BP.pollOperation(opId, projectId);
       }
-      toast(opId
+      const msg = opId
         ? 'Deletion request accepted. The row remains until the provider confirms removal.'
-        : 'Deletion request accepted. Reload the view to see the provider result.', false, 'Delete requested');
-      setTimeout(BP.loadData, 1500);
+        : 'Deletion request accepted. Reload the view to see the provider result.';
+      toast(msg, false, 'Delete requested');
+      setTimeout(() => { void BP.loadData(); }, 1500);
     } catch (error) {
-      toast(`${error.message}${error.code ? ` (${error.code})` : ''}`, true, 'Delete failed');
+      const codeSuffix = error.code ? ` (${error.code})` : '';
+      toast(`${error.message}${codeSuffix}`, true, 'Delete failed');
     } finally {
       button.disabled = false;
       button.textContent = 'Delete sandbox';

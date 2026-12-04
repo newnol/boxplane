@@ -557,6 +557,12 @@ tbody tr:last-child td { border-bottom: 0; }
 .modal-actions .button { height: 36px; }
 .confirm-modal .modal-actions { border-top: 0; padding-top: 0; }
 
+/* ---------- Reduced motion ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .spinner, .spinning, .toast { animation: none; }
+  .button:active { transform: none; }
+}
+
 /* ---------- Responsive ---------- */
 @media (max-width: 1050px) {
   :root { --sidebar-w: 212px; }

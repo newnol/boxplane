@@ -42,7 +42,13 @@ window.BP = window.BP || {};
     return data;
   };
 
-  const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  // Client-side idempotency keys for sandbox requests. crypto.randomUUID is
+  // used when available; the fallback draws from the CSPRNG, never Math.random.
+  const uuid = () => {
+    if (crypto.randomUUID) return crypto.randomUUID();
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    return [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+  };
 
   BP.api = api;
   BP.auth = { getToken, setToken };

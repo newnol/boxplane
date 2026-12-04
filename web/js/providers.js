@@ -148,6 +148,23 @@ window.BP = window.BP || {};
     return spec;
   }
 
+  function testStepItem(step) {
+    const cls = step.status === 'pass' ? 'pass' : 'fail';
+    const detail = step.detail ? ` — ${esc(step.detail)}` : '';
+    return `<li class="${cls}">${esc(title(step.name))}: ${esc(step.status)}${detail}</li>`;
+  }
+
+  function inventoryNote(response) {
+    if (response.inventoryItems === undefined) return '';
+    const more = response.inventoryHasMore ? ' on the first page' : '';
+    return `<p class="form-hint">Inventory: ${response.inventoryItems} item(s)${more}.</p>`;
+  }
+
+  function testResultHtml(response) {
+    const steps = (response.steps || []).map(testStepItem).join('');
+    return `<ul class="test-steps">${steps}</ul>${inventoryNote(response)}`;
+  }
+
   async function testConnection(form) {
     clearError($('#connection-error'));
     const result = $('#connection-test-result');
@@ -156,11 +173,7 @@ window.BP = window.BP || {};
     try {
       const spec = connectionSpecFromForm(form, true);
       const response = await api('/connections/test', { method: 'POST', body: JSON.stringify(spec) });
-      const steps = (response.steps || []).map(step =>
-        `<li class="${step.status === 'pass' ? 'pass' : 'fail'}">${esc(title(step.name))}: ${esc(step.status)}${step.detail ? ` — ${esc(step.detail)}` : ''}</li>`).join('');
-      result.innerHTML = `<ul class="test-steps">${steps}</ul>${response.inventoryItems !== undefined
-        ? `<p class="form-hint">Inventory: ${response.inventoryItems} item(s)${response.inventoryHasMore ? ' on the first page' : ''}.</p>`
-        : ''}`;
+      result.innerHTML = testResultHtml(response);
     } catch (error) {
       result.classList.add('hidden');
       showError($('#connection-error'), error);
