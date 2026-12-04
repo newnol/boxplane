@@ -3,7 +3,7 @@
   const API = '/api/v1';
   const $ = (s, root = document) => root.querySelector(s);
   const $$ = (s, root = document) => [...root.querySelectorAll(s)];
-  const state = { projects: [], project: null, connections: [], allConnections: [], isOperator: false, inventory: [], operations: [], currentDelete: null, testedProvider: false, loading: false, token: sessionStorage.getItem('boxplane-token') || '' };
+  const state = { projects: [], project: null, connections: [], allConnections: [], users: [], isOperator: false, inventory: [], operations: [], currentDelete: null, testedProvider: false, loading: false, token: sessionStorage.getItem('boxplane-token') || '' };
   const terminalStates = new Set(['succeeded', 'failed', 'completed', 'cancelled', 'canceled', 'deleted']);
   const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   const pick = (obj, ...keys) => { for (const key of keys) if (obj?.[key] !== undefined && obj?.[key] !== null) return obj[key]; return undefined; };
@@ -98,9 +98,12 @@
       }));
       state.isOperator = state.projects.some(p => p.role === 'operator');
       $('#admin-panel').classList.toggle('hidden', !state.isOperator);
+      $('#nav-users').classList.toggle('hidden', !state.isOperator);
       if (state.isOperator) {
         try { const all = await api('/connections'); state.allConnections = Array.isArray(all) ? all : (all.items || []); renderAdminConnections(); }
         catch (error) { state.allConnections = []; renderAdminConnections(); }
+        try { const all = await api('/users'); state.users = Array.isArray(all) ? all : (all.items || []); await renderUsers(); }
+        catch (error) { state.users = []; renderUsers(); }
       }
       if (state.project) { const connections = await api(`/projects/${encodeURIComponent(state.project.id)}/connections`); state.connections = Array.isArray(connections) ? connections : (connections.items || []); }
       renderProviders();
@@ -220,7 +223,92 @@
     finally { submit.disabled = false; submit.innerHTML = 'Save connection <span>→</span>'; }
   }
 
-  function switchPage(page) { const inventory = page !== 'providers'; $('#inventory-page').classList.toggle('hidden', !inventory); $('#providers-page').classList.toggle('hidden', inventory); $$('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.page === (inventory ? 'inventory' : 'providers'))); $('#crumb').textContent = inventory ? 'Sandboxes' : 'Providers'; history.replaceState(null,'',inventory ? '#inventory' : '#providers'); }
+  async function renderUsers() {
+    const list = $('#users-list');
+    if (!state.users.length) { list.innerHTML = `<div class="empty-state"><div class="empty-art">◍</div><h3>No runtime users yet</h3><p>Add a member or operator, then issue them an API token.</p></div>`; return; }
+    const withTokens = await Promise.all(state.users.map(async u => {
+      try { const tokens = await api(`/users/${encodeURIComponent(u.actorId)}/tokens`); return { ...u, tokens: Array.isArray(tokens) ? tokens : [] }; }
+      catch (error) { return { ...u, tokens: [] }; }
+    }));
+    list.innerHTML = withTokens.map(u => {
+      const projects = Object.entries(u.projects || {}).map(([id, role]) => `<span class="grant-chip">${esc(id)} · ${esc(title(role))}</span>`).join('');
+      const active = (u.tokens || []).filter(t => t.active).length;
+      const tokenRows = (u.tokens || []).slice(0, 4).map(t => `<div class="token-row ${t.active ? '' : 'revoked'}"><span class="token-name">${esc(t.name || t.id)}</span><span class="token-meta">${t.active ? 'active' : 'revoked'} · ${esc(date(t.createdAt))}</span>${t.active ? `<button type="button" class="chip-x" data-revoke-token="${esc(t.id)}" data-revoke-actor="${esc(u.actorId)}" title="Revoke token" aria-label="Revoke ${esc(t.name || t.id)}">×</button>` : ''}</div>`).join('');
+      return `<article class="provider-card admin-card" data-actor="${esc(u.actorId)}"><div class="provider-badge">${esc((u.actorId[0] || 'U').toUpperCase())}</div><div class="provider-info"><b>${esc(u.actorId)}</b><small>${esc(title(u.role))} · ${active} active token(s)</small><div class="provider-capabilities">${projects || '<span class="capability">No projects</span>'}</div><div class="token-list">${tokenRows || ''}</div></div><div class="admin-actions"><button type="button" class="text-button" data-edit-user="${esc(u.actorId)}">Edit</button><button type="button" class="text-button" data-issue-token="${esc(u.actorId)}">Issue token</button><button type="button" class="small-action" data-delete-user="${esc(u.actorId)}" title="Delete user">⌫</button></div></article>`;
+    }).join('');
+    $$('#users-list [data-issue-token]').forEach(button => button.addEventListener('click', async () => {
+      const actor = button.dataset.issueToken;
+      try {
+        const response = await api(`/users/${encodeURIComponent(actor)}/tokens`, { method: 'POST', body: JSON.stringify({ name: 'issued from dashboard' }) });
+        $('#token-reveal').textContent = response.token;
+        $('#credential-dialog').showModal();
+      } catch (error) { toast(error.message, true, 'Token issue failed'); }
+    }));
+    $$('#users-list [data-revoke-token]').forEach(button => button.addEventListener('click', async () => {
+      try { await api(`/users/${encodeURIComponent(button.dataset.revokeActor)}/tokens/${encodeURIComponent(button.dataset.revokeToken)}`, { method: 'DELETE' }); toast('Token revoked.', false, 'Token revoked'); await renderUsers(); }
+      catch (error) { toast(error.message, true, 'Revoke failed'); }
+    }));
+    $$('#users-list [data-edit-user]').forEach(button => button.addEventListener('click', () => openUserDialog(button.dataset.editUser)));
+    $$('#users-list [data-delete-user]').forEach(button => button.addEventListener('click', async () => {
+      const actor = button.dataset.deleteUser;
+      if (!confirm(`Delete ${actor} and revoke all their tokens?`)) return;
+      try { await api(`/users/${encodeURIComponent(actor)}`, { method: 'DELETE' }); toast(`${actor} removed.`, false, 'User deleted'); await loadData(); }
+      catch (error) { toast(error.message, true, 'Delete failed'); }
+    }));
+  }
+  function openUserDialog(actorId) {
+    clearError($('#user-error'));
+    const form = $('#user-form');
+    form.reset();
+    $('#user-dialog-title').textContent = actorId ? `Edit ${actorId}` : 'Add a user';
+    if (actorId) {
+      const user = state.users.find(u => u.actorId === actorId);
+      if (user) {
+        form.elements.actorId.value = user.actorId;
+        form.elements.actorId.disabled = true;
+        form.elements.role.value = user.role || 'member';
+        form.elements.projects.value = Object.keys(user.projects || {}).join(', ');
+        form.elements.projectRoles.value = Object.entries(user.projects || {}).length ? JSON.stringify(user.projects) : '';
+        form.elements.connections.value = user.connections && Object.keys(user.connections).length ? JSON.stringify(user.connections) : '';
+      }
+    } else {
+      form.elements.actorId.disabled = false;
+    }
+    form.dataset.editing = actorId || '';
+    $('#user-dialog').showModal();
+  }
+  async function saveUser(event) {
+    event.preventDefault(); clearError($('#user-error'));
+    const form = event.currentTarget, submit = $('#user-submit');
+    submit.disabled = true; submit.innerHTML = '<span class="spinner"></span> Saving…';
+    try {
+      const data = new FormData(form);
+      const jsonField = value => { const raw = (data.get(value) || '').trim(); if (!raw) return undefined; try { return JSON.parse(raw); } catch { throw new Error(`${value} must be valid JSON`); } };
+      const roles = jsonField('projectRoles');
+      const projects = {};
+      for (const id of String(data.get('projects') || '').split(',').map(x => x.trim()).filter(Boolean)) projects[id] = roles?.[id] || data.get('role');
+      if (roles) for (const [id, role] of Object.entries(roles)) projects[id] = role;
+      const body = { role: data.get('role'), projects };
+      const connections = jsonField('connections');
+      if (connections) body.connections = connections;
+      const editing = form.dataset.editing;
+      const response = editing
+        ? await api(`/users/${encodeURIComponent(editing)}`, { method: 'PUT', body: JSON.stringify(body) })
+        : await api('/users', { method: 'POST', body: JSON.stringify({ ...body, actorId: data.get('actorId').trim() }) });
+      $('#user-dialog').close(); form.reset();
+      toast(editing ? `${response.actorId} updated.` : `${response.actorId} added. Issue them a token next.`, false, editing ? 'User updated' : 'User added');
+      await loadData();
+    } catch (error) { showError($('#user-error'), error); }
+    finally { submit.disabled = false; submit.innerHTML = 'Save user <span>→</span>'; }
+  }
+
+  function switchPage(page) {
+    if (!['inventory', 'providers', 'users'].includes(page) || (page === 'users' && !state.isOperator)) page = 'inventory';
+    for (const id of ['inventory-page', 'providers-page', 'users-page']) { const el = $(`#${id}`); if (el) el.classList.toggle('hidden', !id.startsWith(page)); }
+    $$('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.page === page));
+    $('#crumb').textContent = { inventory: 'Sandboxes', providers: 'Providers', users: 'Users' }[page];
+    history.replaceState(null, '', `#${page}`);
+  }
   function init() {
     $$('.nav-item').forEach(a => a.addEventListener('click', e => { e.preventDefault(); switchPage(a.dataset.page); }));
     $('#project-switch').addEventListener('click', () => { const menu = $('#project-menu'); if (state.projects.length > 1) { menu.classList.toggle('hidden'); $('#project-switch').setAttribute('aria-expanded', String(!menu.classList.contains('hidden'))); } });
@@ -230,6 +318,12 @@
     $('#token-button').addEventListener('click', () => { $('#token-form').elements.token.value = state.token; $('#token-dialog').showModal(); });
     $('#token-form').addEventListener('submit', e => { e.preventDefault(); state.token = new FormData(e.currentTarget).get('token').trim(); sessionStorage.setItem('boxplane-token', state.token); location.reload(); });
     $$('[data-close]').forEach(b => b.addEventListener('click', () => { if (b.dataset.close !== 'token-dialog' || state.token) $(`#${b.dataset.close}`).close(); }));
+    $('#open-add-user').addEventListener('click', () => openUserDialog(''));
+    $('#user-form').addEventListener('submit', saveUser);
+    $('#users-refresh').addEventListener('click', () => loadData());
+    $('#token-copy-button').addEventListener('click', () => { navigator.clipboard?.writeText($('#token-reveal').textContent || '').then(() => toast('Token copied to clipboard.', false, 'Copied')).catch(() => {}); });
+    $('#user-dialog').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+    $('#credential-dialog').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
     $('#open-add-connection').addEventListener('click', () => { clearError($('#connection-error')); $('#connection-test-result').classList.add('hidden'); $('#connection-dialog').showModal(); });
     $('#connection-type').addEventListener('change', e => { const type = e.target.value; $('#field-url').classList.toggle('hidden', type === 'fixture'); $('#field-path').classList.toggle('hidden', type !== 'fixture'); $('#field-project-id').classList.toggle('hidden', type !== 'differently'); });
     $('#connection-test').addEventListener('click', () => testConnection($('#connection-form')));

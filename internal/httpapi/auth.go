@@ -38,12 +38,18 @@ func ParseTokenStore(raw string) (TokenStore, error) {
 }
 
 func (s TokenStore) Principal(r *http.Request) (Principal, bool) {
+	p, ok := s[BearerToken(r)]
+	return p, ok
+}
+
+// BearerToken extracts the credential from an Authorization header. It never
+// treats request parameters as proof of identity.
+func BearerToken(r *http.Request) string {
 	h := strings.TrimSpace(r.Header.Get("Authorization"))
 	if len(h) < 8 || !strings.EqualFold(h[:7], "Bearer ") {
-		return Principal{}, false
+		return ""
 	}
-	p, ok := s[strings.TrimSpace(h[7:])]
-	return p, ok
+	return strings.TrimSpace(h[7:])
 }
 
 func (p Principal) CanProject(projectID string, operator bool) bool {

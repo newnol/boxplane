@@ -17,6 +17,7 @@
       <nav class="nav-list">
         <a class="nav-item active" href="#inventory" data-page="inventory"><span class="nav-icon">▦</span>Sandboxes<span class="nav-count" id="nav-count">—</span></a>
         <a class="nav-item" href="#providers" data-page="providers"><span class="nav-icon">◈</span>Providers</a>
+        <a class="nav-item hidden" href="#users" data-page="users" id="nav-users"><span class="nav-icon">◍</span>Users</a>
       </nav>
       <div class="sidebar-bottom"><div class="connection-status"><span class="status-dot" id="health-dot"></span><span><b id="health-label">Connecting</b><small>Control plane</small></span></div><div class="user-chip"><span class="avatar">OP</span><span><b>Operator</b><small>Workspace admin</small></span><span class="more">···</span></div></div>
     </aside>
@@ -35,6 +36,11 @@
         <section class="panel providers-panel"><div class="panel-heading"><div><h2>Available providers</h2><p>Only connections granted to this project appear here.</p></div><button class="text-button" id="provider-refresh">↻ Reload</button></div><div id="providers-list" class="providers-list"><div class="loading-row"><span class="spinner"></span>Loading providers…</div></div></section>
         <section class="panel providers-panel hidden" id="admin-panel"><div class="panel-heading"><div><h2>Workspace connections</h2><p>Add, test and grant provider connections. Runtime connections survive restarts; credentials stay in server environment variables.</p></div><button class="button button-primary" id="open-add-connection" type="button"><span>＋</span> Add connection</button></div><div id="admin-connections" class="providers-list"><div class="loading-row"><span class="spinner"></span>Loading connections…</div></div></section>
         <footer class="page-footer"><span>Boxplane <b>·</b> Provider connections</span><span class="footer-right"><span class="status-dot" id="footer-dot-2"></span> API <b id="footer-api-2">Checking</b></span></footer>
+      </section>
+      <section class="page hidden" id="users-page">
+        <div class="page-heading"><div><div class="eyebrow">ACCESS <span class="eyebrow-dot"></span> IDENTITY</div><h1>Users</h1><p class="lede">Invite members and operators, issue their API tokens and revoke access instantly.</p></div><button class="button button-primary" id="open-add-user" type="button"><span>＋</span> Add user</button></div>
+        <section class="panel providers-panel"><div class="panel-heading"><div><h2>Workspace members</h2><p>Runtime users and their bearer tokens. Tokens are shown once when issued and stored only as hashes.</p></div><button class="text-button" id="users-refresh">↻ Reload</button></div><div id="users-list" class="providers-list"><div class="loading-row"><span class="spinner"></span>Loading users…</div></div></section>
+        <footer class="page-footer"><span>Boxplane <b>·</b> User management</span><span class="footer-right"><span class="status-dot" id="footer-dot-3"></span> API <b id="footer-api-3">Checking</b></span></footer>
       </section>
     </main>
   </div>
@@ -58,6 +64,17 @@
       <div class="form-error hidden" id="connection-error"></div>
       <div id="connection-test-result" class="test-result hidden"></div></div>
     <div class="modal-actions"><button type="button" class="button button-secondary" data-close="connection-dialog">Cancel</button><button type="button" class="button button-secondary" id="connection-test">Test connection</button><button class="button button-primary" id="connection-submit">Save connection <span>→</span></button></div></form></dialog>
+    <dialog class="modal" id="user-dialog"><form id="user-form"><div class="modal-head"><div><span class="modal-kicker">IDENTITY</span><h2 id="user-dialog-title">Add a user</h2><p>Users sign in with a bearer token you issue here. Membership and roles take effect immediately.</p></div><button type="button" class="close-button" data-close="user-dialog" aria-label="Close">×</button></div><div class="modal-body">
+      <div class="form-grid">
+      <label>Actor ID<input name="actorId" placeholder="e.g. alice" required></label>
+      <label>Workspace role<select name="role" id="user-role"><option value="member">Member</option><option value="operator">Operator</option></select></label>
+      </div>
+      <label>Projects (comma-separated, role defaults to the workspace role)<input name="projects" placeholder="demo, staging"></label>
+      <label>Per-project roles (JSON, optional)<textarea name="projectRoles" rows="2" placeholder='{"demo":"member","staging":"operator"}'></textarea></label>
+      <label>Connection grants (JSON, optional)<textarea name="connections" rows="2" placeholder='{"demo":["lab-a"]}'></textarea></label>
+      <div class="form-error hidden" id="user-error"></div></div>
+    <div class="modal-actions"><button type="button" class="button button-secondary" data-close="user-dialog">Cancel</button><button class="button button-primary" id="user-submit">Save user <span>→</span></button></div></form></dialog>
+  <dialog class="modal" id="credential-dialog"><div class="modal-head"><div><span class="modal-kicker">CREDENTIAL</span><h2 id="credential-dialog-title">API token</h2><p id="token-copy">Copy this token now. It is shown once and stored only as a hash.</p></div><button type="button" class="close-button" data-close="credential-dialog" aria-label="Close">×</button></div><div class="modal-body"><div class="token-reveal" id="token-reveal"></div><div class="token-actions"><button type="button" class="button button-secondary" id="token-copy-button">Copy token</button></div></div><div class="modal-actions"><button class="button button-primary" data-close="credential-dialog">Done</button></div></dialog>
   <script src="/app.js" defer></script>
 </body>
 </html>

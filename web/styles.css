@@ -26,3 +26,12 @@
 .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .form-grid label{display:flex}
 @media(max-width:600px){.form-grid{grid-template-columns:1fr}}
+
+/* Users page */
+.token-list{display:flex;flex-direction:column;gap:4px;margin-top:8px}
+.token-row{display:flex;align-items:center;gap:8px;background:#f7f9f7;border:1px solid var(--line);border-radius:6px;padding:4px 8px}
+.token-row.revoked{opacity:.55}
+.token-name{font-size:11px;font-weight:700;color:#394b40}
+.token-meta{font-size:10px;color:#79857d;flex:1}
+.token-reveal{font-family:ui-monospace,monospace;font-size:12px;background:#f7f9f7;border:1px solid var(--line);border-radius:8px;padding:14px;word-break:break-all}
+.token-actions{margin-top:10px}
