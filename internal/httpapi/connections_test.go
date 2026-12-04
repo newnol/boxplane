@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -202,6 +203,70 @@ func TestConnectionTestReportsStepsAndNeverEchoesToken(t *testing.T) {
 	w = doJSON(t, h, "POST", "/api/v1/connections/test", "operator-token", `{"type":"bogus"}`)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"fail"`) {
 		t.Fatalf("invalid test: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// TestMemberSeesOwnSandboxWithStoreGrant is a regression test: the member
+// inventory filter must honor a runtime project grant, like creation does.
+// Before the fix, a member could create a sandbox on a store-granted
+// connection, but GET inventory filtered it out because only the principal's
+// own connection mapping was considered.
+func TestMemberSeesOwnSandboxWithStoreGrant(t *testing.T) {
+	dir := t.TempDir()
+	store, err := connections.Open(filepath.Join(dir, "connections.json"), os.Getenv, fixtureFactory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixturePath := filepath.Join(dir, "lab-a.json")
+	if _, err := store.Add(connections.Record{ID: "lab-a", Type: "fixture", Path: fixturePath, Projects: []string{"p1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Grant("p1", "lab-a"); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := core.NewService(core.Config{StorePath: filepath.Join(dir, "state.json")}, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The member has no principal-level connections mapping at all.
+	tokens := TokenStore{
+		"member-token": {ActorID: "alice", Projects: map[string]string{"p1": "member"}},
+	}
+	srv := New(svc, tokens, nil)
+	srv.SetConnectionStore(store)
+	h := srv.Handler()
+
+	// Create the sandbox as the member through the granted connection.
+	w := doJSON(t, h, "POST", "/api/v1/projects/p1/sandboxes", "member-token",
+		`{"connectionId":"lab-a","templateVersion":"v1","idempotencyKey":"m1"}`)
+	if w.Code != 202 {
+		t.Fatalf("member create on granted connection: %d %s", w.Code, w.Body.String())
+	}
+	var created struct {
+		OperationID string `json:"operationId"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	op, err := svc.Dispatch(context.Background(), created.OperationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if op.State != core.OperationSucceeded {
+		t.Fatalf("create did not succeed: %+v", op)
+	}
+
+	// The member's inventory view must show the sandbox it owns.
+	w = doJSON(t, h, "GET", "/api/v1/connections/lab-a/inventory", "member-token", "")
+	if w.Code != 200 {
+		t.Fatalf("member inventory: %d %s", w.Code, w.Body.String())
+	}
+	var snap core.InventorySnapshot
+	if err := json.Unmarshal(w.Body.Bytes(), &snap); err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Items) != 1 || snap.Items[0].SandboxID != op.SandboxID {
+		t.Fatalf("member does not see own sandbox in inventory: %+v", snap.Items)
 	}
 }
 
