@@ -17,6 +17,7 @@ type connectionConfig struct {
 	ID, Name, Type, URL, TokenEnv, ProjectID, Path string
 	Projects                                       []string
 	Templates                                      map[string]string
+	Resources                                      map[string]dockercloud.Resources
 }
 
 type router map[string]core.Provider
@@ -106,7 +107,7 @@ func configuredProviders() (core.Provider, []httpapi.ConnectionInfo, error) {
 			p, err = providers.NewDifferently(providers.DifferentlyConfig{BaseURL: c.URL, Token: os.Getenv(c.TokenEnv), ProjectID: c.ProjectID})
 			caps = append(caps, "resume")
 		case "dockercloud":
-			p, err = dockercloud.New(dockercloud.Config{BaseURL: c.URL, AccessToken: os.Getenv(c.TokenEnv), TemplateImages: c.Templates})
+			p, err = dockercloud.New(dockercloud.Config{BaseURL: c.URL, AccessToken: os.Getenv(c.TokenEnv), TemplateImages: c.Templates, TemplateResources: c.Resources})
 		default:
 			return nil, nil, fmt.Errorf("unsupported provider type for %s", c.ID)
 		}

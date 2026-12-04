@@ -62,12 +62,12 @@ Configure `BOXPLANE_CONNECTIONS` as a JSON array. Give each entry a stable `id`,
 | --- | --- | --- |
 | `fixture` | `path` | Development provider with a distinct JSON file per connection |
 | `differently` | `url`, `tokenEnv`, optional `projectID` | Differently HTTP API for lifecycle and inventory. When set, the provider project ID must match the Boxplane project ID used for create. |
-| `dockercloud` | `tokenEnv`, `templates`, optional `url` | Docker Sandboxes management access token and explicit template-to-image mappings |
+| `dockercloud` | `tokenEnv`, `templates`, optional `resources`, optional `url` | Docker Sandboxes management access token, explicit template-to-image mappings and optional per-template sizing (`{"cpus":8,"memoryMib":"16384"}`) |
 
 Example Docker Cloud entry, using a token supplied by the operator:
 
 ```json
-{"id":"docker-team","type":"dockercloud","projects":["demo"],"tokenEnv":"DOCKER_SANDBOXES_ACCESS_TOKEN","templates":{"v1":"alpine:3.22"}}
+{"id":"docker-team","type":"dockercloud","projects":["demo"],"tokenEnv":"DOCKER_SANDBOXES_ACCESS_TOKEN","templates":{"v1":"alpine:3.22"},"resources":{"v1":{"cpus":8,"memoryMib":"16384"}}}
 ```
 
 See the [Docker adapter notes](internal/dockercloud/README.md) for credential lifetime and API coverage. Integration tests use local HTTP servers. Live compatibility and cleanup on a real account are pending verification.
@@ -89,6 +89,25 @@ The state file lives on the `boxplane-state` volume, so queued work survives
 restarts. For Docker Sandbox Cloud (or any host with TLS in front), expose the
 container port and register the MCP endpoint `https://<host>/mcp` with a
 per-user bearer token.
+
+### Host on Docker Sandbox Cloud
+
+Boxplane can host itself on a Docker Sandboxes sandbox (any image with Docker
+inside, e.g. `docker/sandbox-templates:shell-docker`):
+
+1. Create the sandbox, then `docker compose up -d --build` inside it through
+   the sandbox endpoint API (`POST {endpoint}/v1/processes` with
+   `{"cmd":[...]}`, credentials from
+   `POST /v1/sandboxes/{sandbox}/endpoint-credentials`, max TTL 300s).
+2. Publish the port once: `POST /v1/sandboxes/{sandbox}/ports` with
+   `{"port":{"number":8080}}` returns the public URL
+   `https://8080-{sandbox-id}.sbx.sandboxes-cloud.docker.com`.
+3. Sandboxes auto-stop after ~1h idle (`autoResume` is available); start the
+   sandbox again to bring the deployment back.
+
+A live run of this setup — including the PAT exchange, lifecycle calls,
+sizing and the endpoint/exec API — is recorded in
+[the Docker Cloud spike](docs/spike-docker-cloud.md).
 
 ## Verify
 

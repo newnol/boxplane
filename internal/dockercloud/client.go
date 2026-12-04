@@ -22,6 +22,15 @@ const DefaultBaseURL = "https://connect.docker.com/sandboxes"
 
 var ErrUnsupported = errors.New("docker cloud capability is unsupported by this adapter")
 
+// Resources is the create-time sandbox sizing accepted by
+// POST /v1/sandboxes. The API reports memoryMib as a JSON string; the same
+// wire format is accepted on create. Live-verified 2026-12-04 against
+// https://connect.docker.com/sandboxes (8 CPUs / 16384 MiB).
+type Resources struct {
+	CPUs      int    `json:"cpus,omitempty"`
+	MemoryMib string `json:"memoryMib,omitempty"`
+}
+
 type Config struct {
 	// BaseURL is the Docker Sandboxes management API prefix. Defaults to the
 	// official production endpoint; tests and enterprise gateways may override it.
@@ -31,14 +40,18 @@ type Config struct {
 	// TemplateImages maps Boxplane template versions to OCI image references.
 	// An unmapped template fails closed instead of silently selecting an image.
 	TemplateImages map[string]string
-	HTTPClient     *http.Client
+	// TemplateResources optionally maps Boxplane template versions to sandbox
+	// sizing. Unmapped templates keep the API's default sizing.
+	TemplateResources map[string]Resources
+	HTTPClient        *http.Client
 }
 
 type Adapter struct {
-	base   *url.URL
-	token  string
-	images map[string]string
-	client *http.Client
+	base      *url.URL
+	token     string
+	images    map[string]string
+	resources map[string]Resources
+	client    *http.Client
 }
 
 func New(cfg Config) (*Adapter, error) {
@@ -67,7 +80,11 @@ func New(cfg Config) (*Adapter, error) {
 	for k, v := range cfg.TemplateImages {
 		images[k] = v
 	}
-	return &Adapter{base: u, token: cfg.AccessToken, images: images, client: c}, nil
+	resources := make(map[string]Resources, len(cfg.TemplateResources))
+	for k, v := range cfg.TemplateResources {
+		resources[k] = v
+	}
+	return &Adapter{base: u, token: cfg.AccessToken, images: images, resources: resources, client: c}, nil
 }
 
 func (a *Adapter) Capabilities(context.Context) (core.Capabilities, error) {
@@ -104,7 +121,11 @@ func (a *Adapter) Create(ctx context.Context, r core.ProviderCreateRequest) (cor
 		ImageRef    string            `json:"imageRef"`
 		DisplayName string            `json:"displayName,omitempty"`
 		Labels      map[string]string `json:"labels,omitempty"`
+		Resources   *Resources        `json:"resources,omitempty"`
 	}{ImageRef: image, DisplayName: r.SandboxID, Labels: labels}
+	if res, ok := a.resources[r.TemplateVersion]; ok {
+		body.Resources = &res
+	}
 	var out sandbox
 	err := a.doJSON(ctx, http.MethodPost, "/v1/sandboxes", "", r.OperationID, body, &out, http.StatusCreated)
 	if err != nil {
