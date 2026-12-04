@@ -237,6 +237,47 @@ func (s *Store) List() []Record {
 	return out
 }
 
+// Update replaces the editable configuration of a runtime (API-sourced)
+// connection and rebuilds its provider. Grants, source and creation time are
+// preserved; env-managed connections and unknown IDs are refused.
+func (s *Store) Update(id string, rec Record) (Record, error) {
+	if id == "" {
+		return Record{}, ErrNotFound
+	}
+	rec.ID = id
+	rec.Name = trimSpace(rec.Name)
+	if rec.Name == "" {
+		rec.Name = id
+	}
+	provider, caps, err := s.factory(rec, "", s.getenv)
+	if err != nil {
+		return Record{}, fmt.Errorf("%w: %v", ErrInvalidSpec, err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old, ok := s.records[id]
+	if !ok {
+		return Record{}, ErrNotFound
+	}
+	if old.Source != SourceAPI {
+		return Record{}, ErrEnvManaged
+	}
+	now := time.Now().UTC()
+	rec.Source = SourceAPI
+	rec.Grants = old.Grants
+	if rec.Grants == nil {
+		rec.Grants = []string{}
+	}
+	rec.Status = "configured"
+	rec.StatusMessage = ""
+	rec.Capabilities = caps
+	rec.CreatedAt = old.CreatedAt
+	rec.UpdatedAt = now
+	s.records[id] = rec
+	s.providers[id] = provider
+	return rec, s.persistLocked()
+}
+
 // Remove deletes a runtime connection. Env-managed connections are refused.
 func (s *Store) Remove(id string) error {
 	s.mu.Lock()

@@ -30,6 +30,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("user store: %v", err)
 	}
+	if err := bootstrapAdmin(userStore); err != nil {
+		log.Fatalf("bootstrap admin: %v", err)
+	}
 	providers, err := configuredStore(state)
 	if err != nil {
 		log.Fatalf("provider configuration: %v", err)

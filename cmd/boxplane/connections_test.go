@@ -9,6 +9,7 @@ import (
 
 	"github.com/newnol/boxplane/internal/connections"
 	"github.com/newnol/boxplane/internal/core"
+	"github.com/newnol/boxplane/internal/users"
 	"github.com/newnol/boxplane/internal/worker"
 )
 
@@ -128,5 +129,58 @@ func TestRuntimeConnectionSurvivesRestartAlongsideEnvConnections(t *testing.T) {
 	}
 	if err := providers.Remove("east"); err == nil {
 		t.Fatal("env connection must not be removable")
+	}
+}
+
+func TestBootstrapAdminSeedsOnlyFreshInstall(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "users.json")
+
+	// No bootstrap token: nothing happens, even on a fresh store.
+	store, err := users.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bootstrapAdmin(store); err != nil {
+		t.Fatal(err)
+	}
+	if recs := store.List(); len(recs) != 0 {
+		t.Fatalf("unexpected users: %+v", recs)
+	}
+
+	// Fresh install: the configured token becomes the operator credential.
+	t.Setenv("BOXPLANE_BOOTSTRAP_TOKEN", "install-secret")
+	t.Setenv("BOXPLANE_BOOTSTRAP_ACTOR_ID", "root-admin")
+	if err := bootstrapAdmin(store); err != nil {
+		t.Fatal(err)
+	}
+	rec, ok := store.PrincipalByToken("install-secret")
+	if !ok || rec.ActorID != "root-admin" || rec.Role != "operator" {
+		t.Fatalf("bootstrap resolve=%+v ok=%v", rec, ok)
+	}
+
+	// Every later run is a no-op, even with a different token.
+	t.Setenv("BOXPLANE_BOOTSTRAP_TOKEN", "attacker-secret")
+	t.Setenv("BOXPLANE_BOOTSTRAP_ACTOR_ID", "attacker")
+	if err := bootstrapAdmin(store); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := store.PrincipalByToken("attacker-secret"); ok {
+		t.Fatal("bootstrap must not run once any user exists")
+	}
+
+	// The default actor ID is "admin".
+	s2, err := users.Open(filepath.Join(t.TempDir(), "users.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BOXPLANE_BOOTSTRAP_TOKEN", "fresh-secret")
+	t.Setenv("BOXPLANE_BOOTSTRAP_ACTOR_ID", "")
+	if err := bootstrapAdmin(s2); err != nil {
+		t.Fatal(err)
+	}
+	rec, ok = s2.PrincipalByToken("fresh-secret")
+	if !ok || rec.ActorID != "admin" {
+		t.Fatalf("default actor resolve=%+v ok=%v", rec, ok)
 	}
 }

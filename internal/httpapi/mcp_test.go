@@ -152,6 +152,7 @@ func TestMCPListsAllTools(t *testing.T) {
 	want := map[string]bool{
 		"list_projects": true, "list_connections": true, "create_sandbox": true,
 		"get_sandbox": true, "get_operation": true, "sandbox_action": true,
+		"delete_sandbox": true,
 		"list_inventory": true, "get_sandbox_endpoint": true,
 	}
 	got := map[string]bool{}
@@ -263,6 +264,25 @@ func TestMCPSandboxLifecycle(t *testing.T) {
 		"project": "p1", "sandbox_id": sandboxID, "action": "delete",
 	}); err == nil {
 		t.Error("delete action must be rejected by the MCP tool")
+	}
+
+	// delete goes through the dedicated tool and the sandbox disappears
+	del := call(t, session, "delete_sandbox", map[string]any{
+		"project": "p1", "sandbox_id": sandboxID,
+	})
+	delOp, _ := del["operation_id"].(string)
+	if delOp == "" {
+		t.Fatalf("delete_sandbox: %v", del)
+	}
+	waitOperation(t, session, delOp)
+	// The sandbox remains readable with terminal state "deleted".
+	sb = call(t, session, "get_sandbox", map[string]any{"project": "p1", "sandbox_id": sandboxID})
+	if rt, _ := sb["runtimeState"].(string); rt != string(core.RuntimeDeleted) {
+		t.Errorf("runtime state after delete = %v, want deleted", sb["runtimeState"])
+	}
+	// A foreign project is still denied.
+	if _, err := callErr(t, session, "delete_sandbox", map[string]any{"project": "secret", "sandbox_id": sandboxID}); err == nil {
+		t.Error("delete on a foreign project must be denied")
 	}
 }
 
