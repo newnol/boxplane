@@ -352,10 +352,17 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 				for project, role := range p.Projects {
-					if !p.canUseProjectConnection(project, connection) {
+					// Same authorization as creation: the principal's own
+					// connection mapping or an operator's project grant.
+					// Without the grant fallback, a member could create a
+					// sandbox on a granted connection but never see it.
+					if !p.canUseProjectConnection(project, connection) && !(s.store != nil && s.store.HasGrant(project, connection)) {
 						continue
 					}
-					if len(s.connections[connection].Projects) > 0 && !s.connections[connection].Projects[project] {
+					// Scope by the record's project list, from static config
+					// or the runtime store, so runtime connections honor
+					// their configured scoping here too.
+					if info, ok := s.connectionInfo(connection); !ok || (len(info.Projects) > 0 && !info.Projects[project]) {
 						continue
 					}
 					if _, e := s.service.GetSandboxForProject(p.ActorID, project, item.SandboxID, role == "operator"); e == nil {
