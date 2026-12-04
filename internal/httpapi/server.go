@@ -10,6 +10,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/newnol/boxplane/internal/connections"
 	"github.com/newnol/boxplane/internal/core"
@@ -213,6 +214,8 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		for id, role := range p.Projects {
 			projects = append(projects, map[string]string{"id": id, "name": id, "role": role})
 		}
+		// Deterministic ordering: map iteration is randomized in Go.
+		sort.Slice(projects, func(i, j int) bool { return projects[i]["id"] < projects[j]["id"] })
 		jsonOut(w, 200, projects)
 		return
 	}
@@ -279,6 +282,19 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		operator := p.Projects[project] == "operator" || p.Role == "operator"
+		if r.Method == "GET" {
+			sb, e := s.service.GetSandboxForProject(p.ActorID, project, id, operator)
+			if e != nil {
+				serviceError(w, e)
+				return
+			}
+			if !s.connectionAuthorized(p, project, sb.ConnectionID) {
+				writeError(w, 403, "forbidden", "connection access revoked", "")
+				return
+			}
+			jsonOut(w, 200, sb)
+			return
+		}
 		if r.Method == "DELETE" {
 			sb, e := s.service.GetSandboxForProject(p.ActorID, project, id, operator)
 			if e != nil {
@@ -401,6 +417,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		if len(parts) == 4 {
 			id := parts[3]
 			switch {
+			case r.Method == http.MethodPut:
+				s.updateConnection(w, r, id)
+				return
 			case r.Method == http.MethodDelete:
 				s.removeConnection(w, r, p, id)
 				return
@@ -479,7 +498,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			case http.MethodGet:
 				out := make([]map[string]any, 0)
 				for _, rec := range s.users.List() {
-					out = append(out, userView(rec, 0, false))
+					out = append(out, userView(rec, s.users.ActiveTokens(rec.ActorID)))
 				}
 				jsonOut(w, 200, out)
 				return
@@ -497,19 +516,23 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 					s.userStoreError(w, err)
 					return
 				}
-				tokens, err := s.users.Tokens(actor)
-				if err != nil {
-					s.userStoreError(w, err)
-					return
-				}
-				jsonOut(w, 200, userView(rec, len(tokens), false))
+				jsonOut(w, 200, userView(rec, s.users.ActiveTokens(actor)))
 				return
 			case http.MethodPut:
-				s.updateUser(w, r, actor)
+				s.updateUser(w, r, p, actor)
 				return
 			case http.MethodDelete:
 				if actor == p.ActorID {
 					writeError(w, 409, "self_delete", "operators cannot delete their own account; another operator must do it", "")
+					return
+				}
+				rec, err := s.users.Get(actor)
+				if err != nil {
+					s.userStoreError(w, err)
+					return
+				}
+				if rec.Role == "operator" && !s.hasOtherOperator(actor) {
+					writeError(w, 409, "last_operator", "cannot remove the last operator; promote another operator first", "")
 					return
 				}
 				if err := s.users.Delete(actor); err != nil {
@@ -520,36 +543,18 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if len(parts) == 5 && (parts[4] == "disable" || parts[4] == "enable") && r.Method == http.MethodPost {
+			s.setUserDisabled(w, p, parts[3], parts[4] == "disable")
+			return
+		}
 		if len(parts) == 5 && parts[4] == "tokens" {
 			actor := parts[3]
 			switch r.Method {
 			case http.MethodGet:
-				tokens, err := s.users.Tokens(actor)
-				if err != nil {
-					s.userStoreError(w, err)
-					return
-				}
-				out := make([]map[string]any, 0, len(tokens))
-				for _, t := range tokens {
-					out = append(out, map[string]any{"id": t.ID, "name": t.Name, "createdAt": t.CreatedAt, "revokedAt": t.RevokedAt, "active": t.RevokedAt.IsZero()})
-				}
-				jsonOut(w, 200, out)
+				s.listTokens(w, actor)
 				return
 			case http.MethodPost:
-				var body struct {
-					Name string `json:"name,omitempty"`
-				}
-				if err := decode(r, &body); err != nil && !errors.Is(err, io.EOF) {
-					writeError(w, 400, "invalid_request", "invalid token request", "")
-					return
-				}
-				plaintext, tok, err := s.users.IssueToken(actor, body.Name)
-				if err != nil {
-					s.userStoreError(w, err)
-					return
-				}
-				// The plaintext is returned exactly once and never stored.
-				jsonOut(w, 201, map[string]any{"actorId": actor, "tokenId": tok.ID, "name": tok.Name, "token": plaintext})
+				s.issueToken(w, r, actor)
 				return
 			}
 		}
@@ -562,16 +567,53 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Self-service: any runtime user manages their own tokens without an
+	// operator. Configuration (env) credentials have no runtime record.
+	if len(parts) >= 3 && parts[0] == "api" && parts[1] == "v1" && parts[2] == "me" {
+		if s.users == nil {
+			writeError(w, 501, "not_enabled", "runtime user management is not enabled on this server", "")
+			return
+		}
+		rec, err := s.users.Get(p.ActorID)
+		if err != nil {
+			writeError(w, 404, "no_runtime_user", "this credential does not belong to a runtime user", "")
+			return
+		}
+		if len(parts) == 3 && r.Method == http.MethodGet {
+			jsonOut(w, 200, userView(rec, s.users.ActiveTokens(p.ActorID)))
+			return
+		}
+		if len(parts) == 4 && parts[3] == "tokens" {
+			switch r.Method {
+			case http.MethodGet:
+				s.listTokens(w, p.ActorID)
+				return
+			case http.MethodPost:
+				s.issueToken(w, r, p.ActorID)
+				return
+			}
+		}
+		if len(parts) == 5 && parts[3] == "tokens" && r.Method == http.MethodDelete {
+			if err := s.users.RevokeToken(p.ActorID, parts[4]); err != nil {
+				s.userStoreError(w, err)
+				return
+			}
+			jsonOut(w, 200, map[string]any{"actorId": p.ActorID, "tokenId": parts[4], "revoked": true})
+			return
+		}
+	}
 	writeError(w, 404, "not_found", "route not found", "")
 }
 
-func userView(rec users.Record, activeTokens int, includeTokens bool) map[string]any {
+func userView(rec users.Record, activeTokens int) map[string]any {
 	out := map[string]any{
 		"actorId":      rec.ActorID,
 		"role":         rec.Role,
 		"projects":     rec.Projects,
 		"connections":  rec.Connections,
 		"source":       rec.Source,
+		"disabled":     !rec.DisabledAt.IsZero(),
+		"disabledAt":   rec.DisabledAt,
 		"createdAt":    rec.CreatedAt,
 		"updatedAt":    rec.UpdatedAt,
 		"activeTokens": activeTokens,
@@ -579,8 +621,35 @@ func userView(rec users.Record, activeTokens int, includeTokens bool) map[string
 	if out["projects"] == nil {
 		out["projects"] = map[string]string{}
 	}
-	_ = includeTokens
+	if rec.DisabledAt.IsZero() {
+		out["disabledAt"] = nil
+	}
 	return out
+}
+
+// tokenView maps a credential to its API view: metadata only, never the hash
+// or plaintext. Zero timestamps are omitted rather than serialized as the
+// zero time.
+func tokenView(t users.Token) map[string]any {
+	var expiresAt, lastUsedAt, revokedAt any
+	if !t.ExpiresAt.IsZero() {
+		expiresAt = t.ExpiresAt
+	}
+	if !t.LastUsedAt.IsZero() {
+		lastUsedAt = t.LastUsedAt
+	}
+	if !t.RevokedAt.IsZero() {
+		revokedAt = t.RevokedAt
+	}
+	return map[string]any{
+		"id":         t.ID,
+		"name":       t.Name,
+		"createdAt":  t.CreatedAt,
+		"expiresAt":  expiresAt,
+		"lastUsedAt": lastUsedAt,
+		"revokedAt":  revokedAt,
+		"active":     t.RevokedAt.IsZero() && !t.Expired(),
+	}
 }
 
 func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
@@ -609,10 +678,10 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		s.userStoreError(w, err)
 		return
 	}
-	jsonOut(w, 201, userView(rec, 0, false))
+	jsonOut(w, 201, userView(rec, 0))
 }
 
-func (s *Server) updateUser(w http.ResponseWriter, r *http.Request, actor string) {
+func (s *Server) updateUser(w http.ResponseWriter, r *http.Request, p Principal, actor string) {
 	var body struct {
 		users.Record
 	}
@@ -620,23 +689,119 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request, actor string
 		writeError(w, 400, "invalid_request", "invalid user request", "")
 		return
 	}
+	old, err := s.users.Get(actor)
+	if err != nil {
+		s.userStoreError(w, err)
+		return
+	}
+	// Self- and lockout-protection: an operator cannot demote or remove
+	// themselves, and the last operator cannot be demoted by anyone.
+	if actor == p.ActorID && old.Role == "operator" && body.Role != "operator" {
+		writeError(w, 409, "self_demote", "operators cannot demote their own account; another operator must do it", "")
+		return
+	}
+	if old.Role == "operator" && body.Role != "operator" && !s.hasOtherOperator(actor) {
+		writeError(w, 409, "last_operator", "cannot demote the last operator; promote another operator first", "")
+		return
+	}
 	rec, err := s.users.Update(actor, body.Record)
 	if err != nil {
 		s.userStoreError(w, err)
 		return
 	}
+	jsonOut(w, 200, userView(rec, s.users.ActiveTokens(actor)))
+}
+
+// setUserDisabled suspends or re-enables an account. Disabling yourself and
+// disabling the last operator are refused.
+func (s *Server) setUserDisabled(w http.ResponseWriter, p Principal, actor string, disabled bool) {
+	if disabled {
+		if actor == p.ActorID {
+			writeError(w, 409, "self_disable", "operators cannot disable their own account; another operator must do it", "")
+			return
+		}
+		rec, err := s.users.Get(actor)
+		if err != nil {
+			s.userStoreError(w, err)
+			return
+		}
+		if rec.Role == "operator" && !s.hasOtherOperator(actor) {
+			writeError(w, 409, "last_operator", "cannot disable the last operator; promote another operator first", "")
+			return
+		}
+	}
+	rec, err := s.users.SetDisabled(actor, disabled)
+	if err != nil {
+		s.userStoreError(w, err)
+		return
+	}
+	jsonOut(w, 200, userView(rec, s.users.ActiveTokens(actor)))
+}
+
+// hasOtherOperator reports whether an operator other than actor would remain
+// after a change, counting configuration credentials and enabled runtime
+// users. Disabled runtime operators cannot authenticate and do not count.
+func (s *Server) hasOtherOperator(actor string) bool {
+	for _, p := range s.tokens {
+		if p.Role == "operator" && p.ActorID != actor {
+			return true
+		}
+	}
+	if s.users != nil {
+		for _, rec := range s.users.List() {
+			if rec.Role == "operator" && rec.ActorID != actor && rec.DisabledAt.IsZero() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// listTokens writes the credential list of one user: metadata only.
+func (s *Server) listTokens(w http.ResponseWriter, actor string) {
 	tokens, err := s.users.Tokens(actor)
 	if err != nil {
 		s.userStoreError(w, err)
 		return
 	}
-	active := 0
+	out := make([]map[string]any, 0, len(tokens))
 	for _, t := range tokens {
-		if t.RevokedAt.IsZero() {
-			active++
-		}
+		out = append(out, tokenView(t))
 	}
-	jsonOut(w, 200, userView(rec, active, false))
+	jsonOut(w, 200, out)
+}
+
+// issueToken mints one credential for actor, shared by the operator route and
+// the self-service /me route. A positive ttlHours adds an expiry; zero mints
+// a non-expiring token. The plaintext is returned exactly once and never
+// stored.
+func (s *Server) issueToken(w http.ResponseWriter, r *http.Request, actor string) {
+	var body struct {
+		Name     string `json:"name,omitempty"`
+		TTLHours int64  `json:"ttlHours,omitempty"`
+	}
+	if err := decode(r, &body); err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, 400, "invalid_request", "invalid token request", "")
+		return
+	}
+	if body.TTLHours < 0 {
+		writeError(w, 400, "invalid_request", "ttlHours must be positive", "")
+		return
+	}
+	var ttl time.Duration
+	if body.TTLHours > 0 {
+		ttl = time.Duration(body.TTLHours) * time.Hour
+	}
+	plaintext, tok, err := s.users.IssueToken(actor, body.Name, ttl)
+	if err != nil {
+		s.userStoreError(w, err)
+		return
+	}
+	var expiresAt any
+	if !tok.ExpiresAt.IsZero() {
+		expiresAt = tok.ExpiresAt
+	}
+	jsonOut(w, 201, map[string]any{"actorId": actor, "tokenId": tok.ID, "name": tok.Name, "token": plaintext, "expiresAt": expiresAt})
 }
 
 func (s *Server) userStoreError(w http.ResponseWriter, err error) {
@@ -647,6 +812,8 @@ func (s *Server) userStoreError(w http.ResponseWriter, err error) {
 		writeError(w, 409, "actor_conflict", "actorId already exists", "")
 	case errors.Is(err, users.ErrInvalid):
 		writeError(w, 400, "invalid_user", err.Error(), "")
+	case errors.Is(err, users.ErrTokenLimit):
+		writeError(w, 409, "token_limit", "active token limit reached; revoke unused tokens first", "")
 	default:
 		writeError(w, 502, "provider_error", "user operation failed", "")
 	}
@@ -690,6 +857,31 @@ func (s *Server) addConnection(w http.ResponseWriter, r *http.Request) {
 		status = 200
 	}
 	jsonOut(w, status, recordInfo(rec))
+}
+
+// updateConnection replaces the editable configuration of a runtime
+// connection. Grants and creation time are preserved; like add, inline
+// secrets are refused.
+func (s *Server) updateConnection(w http.ResponseWriter, r *http.Request, id string) {
+	var body struct {
+		connections.Record
+		Token string `json:"token,omitempty"`
+	}
+	if err := decode(r, &body); err != nil {
+		writeError(w, 400, "invalid_request", "invalid connection request", "")
+		return
+	}
+	body.Record.Type = strings.ToLower(strings.TrimSpace(body.Record.Type))
+	if body.Token != "" {
+		writeError(w, 400, "invalid_request", "connection secrets are referenced by tokenEnv, not stored inline; use /connections/test to verify a credential", "")
+		return
+	}
+	rec, err := s.store.Update(id, body.Record)
+	if err != nil {
+		s.connectionStoreError(w, err)
+		return
+	}
+	jsonOut(w, 200, recordInfo(rec))
 }
 
 func (s *Server) removeConnection(w http.ResponseWriter, r *http.Request, p Principal, id string) {

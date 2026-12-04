@@ -132,3 +132,45 @@ func TestProjectOperatorInventoryIsProjectScopedAndGrantRevocationBlocksMutation
 		t.Fatalf("revoked grant should block mutation, got %d: %s", w.Code, w.Body.String())
 	}
 }
+
+func TestGetSandboxRouteIsProjectScoped(t *testing.T) {
+	h := testServer(t)
+	req := httptest.NewRequest("POST", "/api/v1/projects/p1/sandboxes", strings.NewReader(`{"connectionId":"c1","templateVersion":"v1"}`))
+	req.Header.Set("Authorization", "Bearer opaque-member-token")
+	req.Header.Set("Idempotency-Key", "get-1")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != 202 {
+		t.Fatalf("create: %d %s", w.Code, w.Body.String())
+	}
+	var created struct {
+		SandboxID string `json:"sandboxId"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	// Read within the granted project.
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest("GET", "/api/v1/sandboxes/"+created.SandboxID+"?projectId=p1", nil)
+	req.Header.Set("Authorization", "Bearer opaque-member-token")
+	h.ServeHTTP(w, req)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), created.SandboxID) {
+		t.Fatalf("get with project: %d %s", w.Code, w.Body.String())
+	}
+	// The project is resolved from membership when omitted.
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest("GET", "/api/v1/sandboxes/"+created.SandboxID, nil)
+	req.Header.Set("Authorization", "Bearer opaque-member-token")
+	h.ServeHTTP(w, req)
+	if w.Code != 200 {
+		t.Fatalf("get without project: %d %s", w.Code, w.Body.String())
+	}
+	// A project the caller does not have is denied.
+	w = httptest.NewRecorder()
+	req = httptest.NewRequest("GET", "/api/v1/sandboxes/"+created.SandboxID+"?projectId=secret", nil)
+	req.Header.Set("Authorization", "Bearer opaque-member-token")
+	h.ServeHTTP(w, req)
+	if w.Code != 403 {
+		t.Fatalf("get foreign project: %d", w.Code)
+	}
+}

@@ -269,3 +269,47 @@ func TestMemberSeesOwnSandboxWithStoreGrant(t *testing.T) {
 		t.Fatalf("member does not see own sandbox in inventory: %+v", snap.Items)
 	}
 }
+
+func TestOperatorUpdatesRuntimeConnection(t *testing.T) {
+	h := testServerWithStore(t)
+	add := `{"id":"team-fixture","type":"fixture","name":"Team fixture","path":"` + slash(filepath.Join(t.TempDir(), "f.json")) + `"}`
+	if w := doJSON(t, h, "POST", "/api/v1/connections", "operator-token", add); w.Code != 201 {
+		t.Fatalf("add: %d %s", w.Code, w.Body.String())
+	}
+	// Grant it to the member's project, then update: grants survive.
+	if w := doJSON(t, h, "PUT", "/api/v1/projects/p2/connections/team-fixture", "operator-token", ""); w.Code != 200 {
+		t.Fatalf("grant: %d", w.Code)
+	}
+	updated := `{"type":"fixture","name":"Renamed","path":"` + slash(filepath.Join(t.TempDir(), "f2.json")) + `"}`
+	w := doJSON(t, h, "PUT", "/api/v1/connections/team-fixture", "operator-token", updated)
+	if w.Code != 200 {
+		t.Fatalf("update: %d %s", w.Code, w.Body.String())
+	}
+	var info ConnectionInfo
+	if err := json.Unmarshal(w.Body.Bytes(), &info); err != nil {
+		t.Fatal(err)
+	}
+	if info.Name != "Renamed" || info.Source != "api" || info.Status != "configured" {
+		t.Fatalf("updated=%+v", info)
+	}
+	if w := doJSON(t, h, "GET", "/api/v1/projects/p2/connections", "member-token", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"team-fixture"`) {
+		t.Fatalf("grant lost after update: %d %s", w.Code, w.Body.String())
+	}
+	// Members cannot update; env-managed and unknown connections are refused;
+	// inline secrets and invalid specs are refused.
+	if w := doJSON(t, h, "PUT", "/api/v1/connections/team-fixture", "member-token", updated); w.Code != 403 {
+		t.Fatalf("member update: %d", w.Code)
+	}
+	if w := doJSON(t, h, "PUT", "/api/v1/connections/lab-a", "operator-token", `{"type":"fixture","path":"/tmp/no.json"}`); w.Code != 403 {
+		t.Fatalf("env update: %d", w.Code)
+	}
+	if w := doJSON(t, h, "PUT", "/api/v1/connections/missing", "operator-token", `{"type":"fixture","path":"/tmp/no.json"}`); w.Code != 404 {
+		t.Fatalf("unknown update: %d", w.Code)
+	}
+	if w := doJSON(t, h, "PUT", "/api/v1/connections/team-fixture", "operator-token", `{"type":"fixture","token":"secret"}`); w.Code != 400 {
+		t.Fatalf("inline secret: %d", w.Code)
+	}
+	if w := doJSON(t, h, "PUT", "/api/v1/connections/team-fixture", "operator-token", `{"type":"fixture"}`); w.Code != 400 {
+		t.Fatalf("invalid spec: %d", w.Code)
+	}
+}

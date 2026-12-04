@@ -237,6 +237,44 @@ func newMCPServer(s *Server, p Principal) *mcp.Server {
 		}, nil
 	})
 
+	type deleteIn struct {
+		Project        string `json:"project" jsonschema:"project ID"`
+		SandboxID      string `json:"sandbox_id" jsonschema:"sandbox ID"`
+		IdempotencyKey string `json:"idempotency_key,omitempty" jsonschema:"optional; reuse to safely retry the same delete"`
+	}
+	type deleteOut struct {
+		SandboxID   string `json:"sandbox_id"`
+		OperationID string `json:"operation_id"`
+		State       string `json:"state"`
+	}
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "delete_sandbox",
+		Description: "Delete a sandbox the caller can access. Returns the queued delete operation; track it with get_operation.",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in deleteIn) (*mcp.CallToolResult, *deleteOut, error) {
+		if !p.CanProject(in.Project, false) {
+			return nil, nil, fmt.Errorf("project access denied: %s", in.Project)
+		}
+		sb, err := s.service.GetSandboxForProject(p.ActorID, in.Project, in.SandboxID, s.opRole(p, in.Project))
+		if err != nil {
+			return nil, nil, toolError(err)
+		}
+		if !s.connectionAuthorized(p, in.Project, sb.ConnectionID) {
+			return nil, nil, fmt.Errorf("connection access revoked")
+		}
+		if in.IdempotencyKey == "" {
+			in.IdempotencyKey = randomKey()
+		}
+		op, err := s.service.RequestDeleteForProject(ctx, p.ActorID, in.Project, in.SandboxID, in.IdempotencyKey, s.opRole(p, in.Project))
+		if err != nil {
+			return nil, nil, toolError(err)
+		}
+		return nil, &deleteOut{
+			SandboxID:   in.SandboxID,
+			OperationID: op.ID,
+			State:       string(op.State),
+		}, nil
+	})
+
 	// ---------- inventory ----------
 
 	type inventoryIn struct {
