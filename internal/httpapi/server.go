@@ -69,6 +69,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 200, map[string]string{"status": "ok"})
 		return
 	}
+	if r.URL.Path == "/mcp" {
+		s.ServeMCP(w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/") {
 		p, ok := s.tokens.Principal(r)
 		if !ok {
