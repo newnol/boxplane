@@ -622,6 +622,24 @@ func (s *Service) ListRunnableOperations(limit int) []Operation {
 
 // PendingOperations is the unbounded snapshot variant for small local deployments.
 func (s *Service) PendingOperations() []Operation { return s.ListRunnableOperations(0) }
+
+// ActiveOperations counts operations still in flight: queued, executing
+// (including leases that have not expired) or reconciling. Callers that must
+// wait until a worker can no longer write — test cleanup, graceful shutdown —
+// drain on this, not on PendingOperations, whose lease semantics hide
+// in-progress dispatches.
+func (s *Service) ActiveOperations() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, op := range s.db.Operations {
+		switch op.State {
+		case OperationQueued, OperationExecuting, OperationReconciling:
+			n++
+		}
+	}
+	return n
+}
 func (s *Service) GetSandbox(actor, project, id string) (Sandbox, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

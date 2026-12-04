@@ -59,8 +59,11 @@ func newMCPHarness(t *testing.T) *mcpHarness {
 	// Drain pending operations before cancelling the worker, so it never
 	// writes into the (already removed) temp state dir after the test ends.
 	t.Cleanup(func() {
+		// Drain in-flight work before cancelling the worker. PendingOperations
+		// hides executing leases, so an operation mid-dispatch could otherwise
+		// persist state after TempDir cleanup starts.
 		deadline := time.Now().Add(5 * time.Second)
-		for len(svc.PendingOperations()) > 0 && time.Now().Before(deadline) {
+		for svc.ActiveOperations() > 0 && time.Now().Before(deadline) {
 			time.Sleep(10 * time.Millisecond)
 		}
 		cancel()
