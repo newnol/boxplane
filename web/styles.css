@@ -4,3 +4,25 @@
 .token-button{border:1px solid var(--line);background:#fff;border-radius:7px;height:31px;padding:0 10px;color:#607068;font-size:10px;font-weight:700}.token-button:hover{border-color:#b8d5c4;color:var(--green)}.spinning{animation:spin .7s linear infinite}
 .project-menu{position:absolute;left:16px;top:132px;width:calc(100% - 32px);padding:5px;background:#fff;border:1px solid var(--line);border-radius:9px;box-shadow:0 12px 30px #1b2d2518;z-index:5}.project-option{width:100%;border:0;background:#fff;text-align:left;border-radius:6px;padding:9px;color:#394b40;font-size:11px}.project-option:hover,.project-option[aria-selected=true]{background:#eff6f1;color:var(--green)}
 @media(max-width:700px){.project-switch{display:flex;grid-column:1/-1;grid-row:2;margin-top:9px}.project-menu{top:99px;left:15px;width:calc(100% - 30px)}.nav-list{grid-column:2;grid-row:1}}
+
+/* Runtime connection management (Providers page, operators) */
+.admin-card{grid-template-columns:auto 1fr auto}
+.grant-row{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-top:9px}
+.grant-label{font-size:10px;font-weight:700;color:#79857d;text-transform:uppercase;letter-spacing:.05em}
+.grant-chip{display:inline-flex;align-items:center;gap:4px;background:#eff6f1;border:1px solid #d5e6da;color:#396b4c;border-radius:999px;padding:2px 4px 2px 9px;font-size:10px;font-weight:700}
+.chip-x{border:0;background:transparent;color:#79857d;cursor:pointer;font-size:11px;padding:0 5px}
+.chip-x:hover{color:#c25450}
+.grant-none{font-size:10px;color:#9aa89f}
+.grant-add{display:inline-flex;gap:6px;align-items:center}
+.grant-add input{border:1px solid var(--line);border-radius:6px;height:28px;padding:0 8px;font-size:11px;width:110px}
+.admin-actions{display:flex;align-items:flex-start}
+.test-result{margin-top:10px}
+.test-steps{list-style:none;margin:6px 0;padding:0}
+.test-steps li{font-size:11px;padding:3px 0 3px 18px;position:relative}
+.test-steps li::before{content:"○";position:absolute;left:0;color:#9aa89f}
+.test-steps li.pass::before{content:"●";color:var(--green)}
+.test-steps li.fail{color:#c25450}
+.test-steps li.fail::before{content:"●";color:#c25450}
+.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.form-grid label{display:flex}
+@media(max-width:600px){.form-grid{grid-template-columns:1fr}}

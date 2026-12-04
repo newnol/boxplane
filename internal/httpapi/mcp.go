@@ -99,8 +99,8 @@ func newMCPServer(s *Server, p Principal) *mcp.Server {
 			return nil, nil, fmt.Errorf("project access denied: %s", in.Project)
 		}
 		var out []ConnectionInfo
-		for id, c := range s.connections {
-			if s.connectionAuthorized(p, in.Project, id) {
+		for _, c := range s.allConnections() {
+			if s.connectionAuthorized(p, in.Project, c.ID) {
 				out = append(out, c)
 			}
 		}
@@ -260,11 +260,12 @@ func newMCPServer(s *Server, p Principal) *mcp.Server {
 				if !item.Managed || item.SandboxID == "" {
 					continue
 				}
+				info, infoOK := s.connectionInfo(in.Connection)
 				for project, role := range p.Projects {
-					if !p.canUseProjectConnection(project, in.Connection) {
+					if !p.canUseProjectConnection(project, in.Connection) && !(s.store != nil && s.store.HasGrant(project, in.Connection)) {
 						continue
 					}
-					if len(s.connections[in.Connection].Projects) > 0 && !s.connections[in.Connection].Projects[project] {
+					if infoOK && len(info.Projects) > 0 && !info.Projects[project] {
 						continue
 					}
 					if _, err := s.service.GetSandboxForProject(p.ActorID, project, item.SandboxID, role == "operator"); err == nil {
@@ -299,7 +300,7 @@ func newMCPServer(s *Server, p Principal) *mcp.Server {
 		if !s.connectionAuthorized(p, in.Project, sb.ConnectionID) {
 			return nil, nil, fmt.Errorf("connection access revoked")
 		}
-		c := s.connections[sb.ConnectionID]
+		c, _ := s.connectionInfo(sb.ConnectionID)
 		return nil, &endpointOut{
 			Sandbox:    sb,
 			Connection: c,

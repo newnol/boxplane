@@ -24,6 +24,36 @@ Open **http://127.0.0.1:8080** and enter the printed token. Under **Create sandb
 
 To try a member account, add a second token with a principal such as `{"actorId":"alice","role":"member","projects":{"demo":"member"},"connections":{"demo":["lab-a"]}}` to the token map. The server resolves identity, project membership and grants from that map.
 
+## Manage connections at runtime (SaaS mode)
+
+Operators can add, test and grant provider connections through the API and
+dashboard while the server runs — no restart, no env-file editing:
+
+| Route | Who | What |
+| --- | --- | --- |
+| `POST /api/v1/connections/test` | Operator | Build a transient provider and report step-by-step results (configuration, capabilities, inventory). An optional `token` verifies a credential without storing it. |
+| `POST /api/v1/connections` | Operator | Persist a runtime connection (idempotent per ID + payload; 409 on a different payload). Secrets are referenced by `tokenEnv`, never stored. |
+| `GET /api/v1/connections` | Operator | List every connection (server config and runtime) with its grants. |
+| `DELETE /api/v1/connections/{id}` | Operator | Remove a runtime connection (refused while it manages sandboxes). |
+| `PUT /api/v1/projects/{p}/connections/{id}` | Project operator | Grant a connection to a project (idempotent). |
+| `DELETE /api/v1/projects/{p}/connections/{id}` | Project operator | Revoke the grant; members lose access immediately. |
+
+Runtime connections persist in `connections.json` next to the state file (or
+`BOXPLANE_CONNECTIONS_STATE_PATH`) and survive restarts with their grants.
+Connections from `BOXPLANE_CONNECTIONS` remain available, are marked
+`source: env` and cannot be removed through the API. The dashboard's
+**Providers** page exposes the same flows: add, test, grant and revoke.
+
+Example — add and grant a Docker Cloud connection for a team:
+
+```sh
+curl -X POST https://<host>/api/v1/connections \n  -H "Authorization: Bearer <operator-token>" -H "Content-Type: application/json"   -d '{"id":"docker-team","type":"dockercloud","tokenEnv":"DOCKER_SANDBOXES_ACCESS_TOKEN","templates":{"v1":"alpine:3.22"},"resources":{"v1":{"cpus":8,"memoryMib":"16384"}}}'
+curl -X PUT https://<host>/api/v1/projects/team-a/connections/docker-team \n  -H "Authorization: Bearer <operator-token>"
+```
+
+Per-user bearer tokens still come from `BOXPLANE_TOKENS`; a full user
+management store is the next SaaS step.
+
 ## MCP endpoint
 
 The control plane also speaks **MCP** at `POST /mcp` (stateless Streamable

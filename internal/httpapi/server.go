@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"path"
+	"sort"
 	"strings"
 
+	"github.com/newnol/boxplane/internal/connections"
 	"github.com/newnol/boxplane/internal/core"
 )
 
@@ -22,6 +25,7 @@ type Service interface {
 	DispatchAction(context.Context, string) (core.Operation, error)
 	Inventory(string) core.InventorySnapshot
 	SyncInventory(context.Context, string) (core.InventorySnapshot, error)
+	ManagedOnConnection(string) int
 }
 
 type ConnectionInfo struct {
@@ -32,12 +36,17 @@ type ConnectionInfo struct {
 	Status       string          `json:"status"`
 	Capabilities []string        `json:"capabilities"`
 	Projects     map[string]bool `json:"-"`
+	// Grants lists projects an operator granted this connection at runtime.
+	Grants []string `json:"grants,omitempty"`
+	// Source is "env" for server configuration or "api" for runtime-added.
+	Source string `json:"source,omitempty"`
 }
 type Server struct {
 	service     Service
 	tokens      TokenStore
 	web         http.FileSystem
 	connections map[string]ConnectionInfo
+	store       *connections.Store
 }
 
 func New(s Service, tokens TokenStore, web http.FileSystem) *Server {
@@ -50,6 +59,71 @@ func (s *Server) SetConnections(connections []ConnectionInfo) {
 	for _, c := range connections {
 		s.connections[c.ID] = c
 	}
+}
+
+// SetConnectionStore registers the runtime connection registry. Connections
+// added by operators through the API are authorized, listed and routed
+// through it; nil keeps the static, configuration-only behavior.
+func (s *Server) SetConnectionStore(store *connections.Store) {
+	s.store = store
+}
+
+// connectionInfo resolves a connection from static configuration or the
+// runtime store.
+func (s *Server) connectionInfo(id string) (ConnectionInfo, bool) {
+	if c, ok := s.connections[id]; ok {
+		return c, true
+	}
+	if s.store != nil {
+		if rec, err := s.store.Get(id); err == nil {
+			return recordInfo(rec), true
+		}
+	}
+	return ConnectionInfo{}, false
+}
+
+func recordInfo(rec connections.Record) ConnectionInfo {
+	projects := map[string]bool{}
+	for _, p := range rec.Projects {
+		projects[p] = true
+	}
+	caps := rec.Capabilities
+	if caps == nil {
+		caps = []string{}
+	}
+	grants := rec.Grants
+	if grants == nil {
+		grants = []string{}
+	}
+	return ConnectionInfo{ID: rec.ID, Type: rec.Type, Name: rec.Name, Endpoint: rec.URL, Status: rec.Status, Capabilities: caps, Projects: projects, Grants: grants, Source: rec.Source}
+}
+
+// allConnections merges static configuration and runtime records, keyed by ID.
+func (s *Server) allConnections() []ConnectionInfo {
+	out := make([]ConnectionInfo, 0, len(s.connections))
+	seen := map[string]bool{}
+	for id, c := range s.connections {
+		if s.store != nil {
+			if rec, err := s.store.Get(id); err == nil {
+				merged := recordInfo(rec)
+				merged.Source = "env"
+				out = append(out, merged)
+				seen[id] = true
+				continue
+			}
+		}
+		out = append(out, c)
+		seen[id] = true
+	}
+	if s.store != nil {
+		for _, rec := range s.store.List() {
+			if !seen[rec.ID] {
+				out = append(out, recordInfo(rec))
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
 }
 func (s *Server) Handler() http.Handler { return http.HandlerFunc(s.serve) }
 
@@ -115,7 +189,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 200, projects)
 		return
 	}
-	if len(parts) >= 4 && parts[0] == "api" && parts[1] == "v1" && parts[2] == "projects" && parts[3] != "" {
+	if len(parts) == 5 && parts[0] == "api" && parts[1] == "v1" && parts[2] == "projects" && parts[3] != "" {
 		project := parts[3]
 		if !p.CanProject(project, false) {
 			writeError(w, 403, "forbidden", "project access denied", "")
@@ -123,8 +197,8 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		}
 		if r.Method == "GET" && len(parts) == 5 && parts[4] == "connections" {
 			var out []ConnectionInfo
-			for id, c := range s.connections {
-				if s.connectionAuthorized(p, project, id) {
+			for _, c := range s.allConnections() {
+				if s.connectionAuthorized(p, project, c.ID) {
 					out = append(out, c)
 				}
 			}
@@ -268,7 +342,173 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 200, snap)
 		return
 	}
+	if len(parts) >= 3 && parts[0] == "api" && parts[1] == "v1" && parts[2] == "connections" {
+		if !s.requireOperator(w, p) {
+			return
+		}
+		if s.store == nil {
+			writeError(w, 501, "not_enabled", "runtime connection management is not enabled on this server", "")
+			return
+		}
+		if len(parts) == 3 {
+			switch r.Method {
+			case http.MethodGet:
+				out := s.allConnections()
+				if out == nil {
+					out = []ConnectionInfo{}
+				}
+				jsonOut(w, 200, out)
+				return
+			case http.MethodPost:
+				s.addConnection(w, r)
+				return
+			}
+		}
+		if len(parts) == 4 {
+			id := parts[3]
+			switch {
+			case r.Method == http.MethodDelete:
+				s.removeConnection(w, r, p, id)
+				return
+			}
+		}
+	}
+	if len(parts) == 4 && parts[0] == "api" && parts[1] == "v1" && parts[2] == "connections" && parts[3] == "test" && r.Method == http.MethodPost {
+		if !s.requireOperator(w, p) {
+			return
+		}
+		if s.store == nil {
+			writeError(w, 501, "not_enabled", "runtime connection management is not enabled on this server", "")
+			return
+		}
+		var body struct {
+			connections.Record
+			// Token verifies a credential transiently; it is never persisted
+			// or echoed back.
+			Token string `json:"token,omitempty"`
+		}
+		if err := decode(r, &body); err != nil {
+			writeError(w, 400, "invalid_request", "invalid connection request", "")
+			return
+		}
+		body.Record.ID = strings.TrimSpace(body.Record.ID)
+		body.Record.Type = strings.ToLower(strings.TrimSpace(body.Record.Type))
+		res, err := s.store.Test(r.Context(), body.Record, body.Token)
+		if err != nil && !errors.Is(err, connections.ErrInvalidSpec) {
+			serviceError(w, err)
+			return
+		}
+		jsonOut(w, 200, res)
+		return
+	}
+	if len(parts) == 6 && parts[0] == "api" && parts[1] == "v1" && parts[2] == "projects" && parts[4] == "connections" {
+		project, id := parts[3], parts[5]
+		// Workspace operators manage grants for any project; a project
+		// operator only for their own project.
+		if p.Role != "operator" {
+			if !p.CanProject(project, false) || p.Projects[project] != "operator" {
+				writeError(w, 403, "forbidden", "only operators manage connection grants", "")
+				return
+			}
+		}
+		if s.store == nil {
+			writeError(w, 501, "not_enabled", "runtime connection management is not enabled on this server", "")
+			return
+		}
+		switch r.Method {
+		case http.MethodPut:
+			if err := s.store.Grant(project, id); err != nil {
+				s.connectionStoreError(w, err)
+				return
+			}
+			jsonOut(w, 200, map[string]any{"projectId": project, "connectionId": id, "granted": true})
+			return
+		case http.MethodDelete:
+			if err := s.store.Revoke(project, id); err != nil {
+				s.connectionStoreError(w, err)
+				return
+			}
+			jsonOut(w, 200, map[string]any{"projectId": project, "connectionId": id, "granted": false})
+			return
+		}
+	}
 	writeError(w, 404, "not_found", "route not found", "")
+}
+
+func (s *Server) requireOperator(w http.ResponseWriter, p Principal) bool {
+	if p.Role != "operator" {
+		writeError(w, 403, "forbidden", "operator role required", "")
+		return false
+	}
+	return true
+}
+
+func (s *Server) addConnection(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		connections.Record
+		Token string `json:"token,omitempty"`
+	}
+	if err := decode(r, &body); err != nil {
+		writeError(w, 400, "invalid_request", "invalid connection request", "")
+		return
+	}
+	body.Record.ID = strings.TrimSpace(body.Record.ID)
+	body.Record.Type = strings.ToLower(strings.TrimSpace(body.Record.Type))
+	body.Record.Name = strings.TrimSpace(body.Record.Name)
+	if body.Token != "" {
+		writeError(w, 400, "invalid_request", "connection secrets are referenced by tokenEnv, not stored inline; use /connections/test to verify a credential", "")
+		return
+	}
+	_, existed := func() (connections.Record, bool) {
+		rec, err := s.store.Get(body.Record.ID)
+		return rec, err == nil
+	}()
+	rec, err := s.store.Add(body.Record)
+	if err != nil {
+		s.connectionStoreError(w, err)
+		return
+	}
+	status := 201
+	if existed {
+		status = 200
+	}
+	jsonOut(w, status, recordInfo(rec))
+}
+
+func (s *Server) removeConnection(w http.ResponseWriter, r *http.Request, p Principal, id string) {
+	rec, err := s.store.Get(id)
+	if err != nil {
+		s.connectionStoreError(w, err)
+		return
+	}
+	if rec.Source != connections.SourceAPI {
+		writeError(w, 403, "env_managed", "connection is managed by server configuration", "")
+		return
+	}
+	if n := s.service.ManagedOnConnection(id); n > 0 {
+		writeError(w, 409, "connection_in_use", fmt.Sprintf("connection still manages %d sandbox(es); delete them or move them first", n), "")
+		return
+	}
+	if err := s.store.Remove(id); err != nil {
+		s.connectionStoreError(w, err)
+		return
+	}
+	jsonOut(w, 200, map[string]any{"id": id, "removed": true})
+}
+
+func (s *Server) connectionStoreError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, connections.ErrNotFound):
+		writeError(w, 404, "not_found", "connection not found", "")
+	case errors.Is(err, connections.ErrConflict):
+		writeError(w, 409, "connection_conflict", "connection ID already exists with a different configuration", "")
+	case errors.Is(err, connections.ErrEnvManaged):
+		writeError(w, 403, "env_managed", "connection is managed by server configuration", "")
+	case errors.Is(err, connections.ErrInvalidSpec):
+		writeError(w, 400, "invalid_connection", err.Error(), "")
+	default:
+		writeError(w, 502, "provider_error", "connection operation failed", "")
+	}
 }
 func (s *Server) createSandbox(w http.ResponseWriter, r *http.Request, p Principal, project string) {
 	var body struct {
@@ -300,21 +540,27 @@ func (s *Server) createSandbox(w http.ResponseWriter, r *http.Request, p Princip
 	jsonOut(w, 202, map[string]any{"sandboxId": result.Sandbox.ID, "operationId": result.Operation.ID, "state": result.Operation.State})
 }
 func (s *Server) connectionAuthorized(p Principal, project, connection string) bool {
-	c, ok := s.connections[connection]
+	info, ok := s.connectionInfo(connection)
 	if !ok {
 		return false
 	}
+	granted := func(project string) bool {
+		if !p.CanProject(project, false) {
+			return false
+		}
+		if p.canUseProjectConnection(project, connection) {
+			return true
+		}
+		return s.store != nil && s.store.HasGrant(project, connection)
+	}
+	scopeOK := func(project string) bool {
+		return len(info.Projects) == 0 || info.Projects[project]
+	}
 	if project != "" {
-		if !p.CanProject(project, false) || !p.canUseProjectConnection(project, connection) {
-			return false
-		}
-		if len(c.Projects) > 0 && !c.Projects[project] {
-			return false
-		}
-		return true
+		return granted(project) && scopeOK(project)
 	}
 	for project := range p.Projects {
-		if p.canUseProjectConnection(project, connection) && (len(c.Projects) == 0 || c.Projects[project]) {
+		if granted(project) && scopeOK(project) {
 			return true
 		}
 	}
