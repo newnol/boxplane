@@ -72,6 +72,15 @@ func connectionsStorePath(statePath string) string {
 	return filepath.Join(filepath.Dir(statePath), "connections.json")
 }
 
+// usersStorePath defaults next to the control plane state so runtime users
+// survive restarts together with queued work.
+func usersStorePath(statePath string) string {
+	if v := os.Getenv("BOXPLANE_USERS_STATE_PATH"); v != "" {
+		return v
+	}
+	return filepath.Join(filepath.Dir(statePath), "users.json")
+}
+
 // configuredStore loads the runtime connection store and registers the
 // connections declared by server configuration as env-managed records.
 func configuredStore(statePath string) (*connections.Store, error) {

@@ -19,7 +19,7 @@ import (
 // identically to the REST API. The transport is stateless: each request is
 // self-contained, which is the most client- and proxy-friendly mode.
 func (s *Server) ServeMCP(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.tokens.Principal(r)
+	p, ok := s.resolvePrincipal(r)
 	if !ok {
 		writeError(w, 401, "unauthorized", "valid bearer credential required", "")
 		return

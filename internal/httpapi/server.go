@@ -13,6 +13,7 @@ import (
 
 	"github.com/newnol/boxplane/internal/connections"
 	"github.com/newnol/boxplane/internal/core"
+	"github.com/newnol/boxplane/internal/users"
 )
 
 type Service interface {
@@ -47,6 +48,7 @@ type Server struct {
 	web         http.FileSystem
 	connections map[string]ConnectionInfo
 	store       *connections.Store
+	users       *users.Store
 }
 
 func New(s Service, tokens TokenStore, web http.FileSystem) *Server {
@@ -59,6 +61,31 @@ func (s *Server) SetConnections(connections []ConnectionInfo) {
 	for _, c := range connections {
 		s.connections[c.ID] = c
 	}
+}
+
+// SetUserStore registers the runtime user registry. Principals from
+// BOXPLANE_TOKENS resolve first, then tokens issued through the API.
+func (s *Server) SetUserStore(store *users.Store) {
+	s.users = store
+}
+
+// resolvePrincipal authenticates a request against configuration credentials
+// first, then runtime-issued tokens. Revoked runtime tokens stop resolving
+// immediately.
+func (s *Server) resolvePrincipal(r *http.Request) (Principal, bool) {
+	if p, ok := s.tokens.Principal(r); ok {
+		return p, true
+	}
+	if s.users != nil {
+		if rec, ok := s.users.PrincipalByToken(BearerToken(r)); ok {
+			return principalFromRecord(rec), true
+		}
+	}
+	return Principal{}, false
+}
+
+func principalFromRecord(rec users.Record) Principal {
+	return Principal{ActorID: rec.ActorID, Role: rec.Role, Projects: rec.Projects, Connections: rec.Connections}
 }
 
 // SetConnectionStore registers the runtime connection registry. Connections
@@ -148,7 +175,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/") {
-		p, ok := s.tokens.Principal(r)
+		p, ok := s.resolvePrincipal(r)
 		if !ok {
 			writeError(w, 401, "unauthorized", "valid bearer credential required", "")
 			return
@@ -432,7 +459,190 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if len(parts) >= 3 && parts[0] == "api" && parts[1] == "v1" && parts[2] == "users" {
+		if !s.requireOperator(w, p) {
+			return
+		}
+		if s.users == nil {
+			writeError(w, 501, "not_enabled", "runtime user management is not enabled on this server", "")
+			return
+		}
+		if len(parts) == 3 {
+			switch r.Method {
+			case http.MethodGet:
+				out := make([]map[string]any, 0)
+				for _, rec := range s.users.List() {
+					out = append(out, userView(rec, 0, false))
+				}
+				jsonOut(w, 200, out)
+				return
+			case http.MethodPost:
+				s.createUser(w, r)
+				return
+			}
+		}
+		if len(parts) == 4 {
+			actor := parts[3]
+			switch r.Method {
+			case http.MethodGet:
+				rec, err := s.users.Get(actor)
+				if err != nil {
+					s.userStoreError(w, err)
+					return
+				}
+				tokens, err := s.users.Tokens(actor)
+				if err != nil {
+					s.userStoreError(w, err)
+					return
+				}
+				jsonOut(w, 200, userView(rec, len(tokens), false))
+				return
+			case http.MethodPut:
+				s.updateUser(w, r, actor)
+				return
+			case http.MethodDelete:
+				if actor == p.ActorID {
+					writeError(w, 409, "self_delete", "operators cannot delete their own account; another operator must do it", "")
+					return
+				}
+				if err := s.users.Delete(actor); err != nil {
+					s.userStoreError(w, err)
+					return
+				}
+				jsonOut(w, 200, map[string]any{"actorId": actor, "deleted": true})
+				return
+			}
+		}
+		if len(parts) == 5 && parts[4] == "tokens" {
+			actor := parts[3]
+			switch r.Method {
+			case http.MethodGet:
+				tokens, err := s.users.Tokens(actor)
+				if err != nil {
+					s.userStoreError(w, err)
+					return
+				}
+				out := make([]map[string]any, 0, len(tokens))
+				for _, t := range tokens {
+					out = append(out, map[string]any{"id": t.ID, "name": t.Name, "createdAt": t.CreatedAt, "revokedAt": t.RevokedAt, "active": t.RevokedAt.IsZero()})
+				}
+				jsonOut(w, 200, out)
+				return
+			case http.MethodPost:
+				var body struct {
+					Name string `json:"name,omitempty"`
+				}
+				if err := decode(r, &body); err != nil && !errors.Is(err, io.EOF) {
+					writeError(w, 400, "invalid_request", "invalid token request", "")
+					return
+				}
+				plaintext, tok, err := s.users.IssueToken(actor, body.Name)
+				if err != nil {
+					s.userStoreError(w, err)
+					return
+				}
+				// The plaintext is returned exactly once and never stored.
+				jsonOut(w, 201, map[string]any{"actorId": actor, "tokenId": tok.ID, "name": tok.Name, "token": plaintext})
+				return
+			}
+		}
+		if len(parts) == 6 && parts[4] == "tokens" && r.Method == http.MethodDelete {
+			if err := s.users.RevokeToken(parts[3], parts[5]); err != nil {
+				s.userStoreError(w, err)
+				return
+			}
+			jsonOut(w, 200, map[string]any{"actorId": parts[3], "tokenId": parts[5], "revoked": true})
+			return
+		}
+	}
 	writeError(w, 404, "not_found", "route not found", "")
+}
+
+func userView(rec users.Record, activeTokens int, includeTokens bool) map[string]any {
+	out := map[string]any{
+		"actorId":      rec.ActorID,
+		"role":         rec.Role,
+		"projects":     rec.Projects,
+		"connections":  rec.Connections,
+		"source":       rec.Source,
+		"createdAt":    rec.CreatedAt,
+		"updatedAt":    rec.UpdatedAt,
+		"activeTokens": activeTokens,
+	}
+	if out["projects"] == nil {
+		out["projects"] = map[string]string{}
+	}
+	_ = includeTokens
+	return out
+}
+
+func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		users.Record
+	}
+	if err := decode(r, &body); err != nil {
+		writeError(w, 400, "invalid_request", "invalid user request", "")
+		return
+	}
+	body.Record.ActorID = strings.TrimSpace(body.Record.ActorID)
+	if body.Record.ActorID == "" {
+		writeError(w, 400, "invalid_request", "actorId is required", "")
+		return
+	}
+	// Actor IDs are the join key for ownership; refusing overlaps with
+	// configuration credentials keeps one identity per actor.
+	for _, existing := range s.tokens {
+		if existing.ActorID == body.Record.ActorID {
+			writeError(w, 409, "actor_conflict", "actorId is already used by a configuration credential", "")
+			return
+		}
+	}
+	rec, err := s.users.Create(body.Record)
+	if err != nil {
+		s.userStoreError(w, err)
+		return
+	}
+	jsonOut(w, 201, userView(rec, 0, false))
+}
+
+func (s *Server) updateUser(w http.ResponseWriter, r *http.Request, actor string) {
+	var body struct {
+		users.Record
+	}
+	if err := decode(r, &body); err != nil {
+		writeError(w, 400, "invalid_request", "invalid user request", "")
+		return
+	}
+	rec, err := s.users.Update(actor, body.Record)
+	if err != nil {
+		s.userStoreError(w, err)
+		return
+	}
+	tokens, err := s.users.Tokens(actor)
+	if err != nil {
+		s.userStoreError(w, err)
+		return
+	}
+	active := 0
+	for _, t := range tokens {
+		if t.RevokedAt.IsZero() {
+			active++
+		}
+	}
+	jsonOut(w, 200, userView(rec, active, false))
+}
+
+func (s *Server) userStoreError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, users.ErrNotFound):
+		writeError(w, 404, "not_found", "user not found", "")
+	case errors.Is(err, users.ErrConflict):
+		writeError(w, 409, "actor_conflict", "actorId already exists", "")
+	case errors.Is(err, users.ErrInvalid):
+		writeError(w, 400, "invalid_user", err.Error(), "")
+	default:
+		writeError(w, 502, "provider_error", "user operation failed", "")
+	}
 }
 
 func (s *Server) requireOperator(w http.ResponseWriter, p Principal) bool {

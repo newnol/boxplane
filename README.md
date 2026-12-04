@@ -51,8 +51,37 @@ curl -X POST https://<host>/api/v1/connections \n  -H "Authorization: Bearer <op
 curl -X PUT https://<host>/api/v1/projects/team-a/connections/docker-team \n  -H "Authorization: Bearer <operator-token>"
 ```
 
-Per-user bearer tokens still come from `BOXPLANE_TOKENS`; a full user
-management store is the next SaaS step.
+Per-user bearer tokens still come from `BOXPLANE_TOKENS`; runtime users below
+complement them.
+
+## Manage users and tokens at runtime
+
+Operators can invite members and operators through the API and dashboard
+while the server runs, and issue or revoke their bearer tokens instantly:
+
+| Route | Who | What |
+| --- | --- | --- |
+| `GET /api/v1/users` | Operator | List runtime users with roles and projects. |
+| `POST /api/v1/users` | Operator | Create a user (`actorId`, `role`, `projects`, optional per-project `connections` grants). An `actorId` used by a `BOXPLANE_TOKENS` credential is refused. |
+| `PUT /api/v1/users/{actorId}` | Operator | Replace role, projects and connection grants. |
+| `DELETE /api/v1/users/{actorId}` | Operator | Delete a user; all their tokens stop resolving immediately. Self-deletion is refused. |
+| `GET /api/v1/users/{actorId}/tokens` | Operator | Token metadata (never the credential). |
+| `POST /api/v1/users/{actorId}/tokens` | Operator | Issue a token; the plaintext is returned exactly once. |
+| `DELETE /api/v1/users/{actorId}/tokens/{tokenId}` | Operator | Revoke; the credential stops working immediately. |
+
+Tokens are `bpx_…` random strings; **only their SHA-256 hash is stored** in
+`users.json` (or `BOXPLANE_USERS_STATE_PATH`), so the file never contains a
+usable credential. `BOXPLANE_TOKENS` keeps working for bootstrap operators and
+takes precedence per request. The dashboard's **Users** page exposes the same
+flows: add or edit a user, issue a token (shown once, with a copy button),
+revoke tokens, delete a user.
+
+Example — invite a member and hand them a token:
+
+```sh
+curl -X POST https://<host>/api/v1/users   -H "Authorization: Bearer <operator-token>" -H "Content-Type: application/json"   -d '{"actorId":"alice","role":"member","projects":{"team-a":"member"}}'
+curl -X POST https://<host>/api/v1/users/alice/tokens   -H "Authorization: Bearer <operator-token>" -H "Content-Type: application/json"   -d '{"name":"laptop"}'
+```
 
 ## MCP endpoint
 

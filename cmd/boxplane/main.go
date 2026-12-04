@@ -13,6 +13,7 @@ import (
 
 	"github.com/newnol/boxplane/internal/core"
 	"github.com/newnol/boxplane/internal/httpapi"
+	"github.com/newnol/boxplane/internal/users"
 	"github.com/newnol/boxplane/internal/worker"
 )
 
@@ -24,6 +25,10 @@ func main() {
 	state := os.Getenv("BOXPLANE_STATE_PATH")
 	if state == "" {
 		state = "./boxplane-state.json"
+	}
+	userStore, err := users.Open(usersStorePath(state))
+	if err != nil {
+		log.Fatalf("user store: %v", err)
 	}
 	providers, err := configuredStore(state)
 	if err != nil {
@@ -41,6 +46,7 @@ func main() {
 	}
 	api := httpapi.New(service, tokenStore, http.Dir("web"))
 	api.SetConnectionStore(providers)
+	api.SetUserStore(userStore)
 	addr := os.Getenv("BOXPLANE_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"
