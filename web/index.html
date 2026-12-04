@@ -1,80 +1,403 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f4f6f4">
+  <meta name="theme-color" content="#f6f7f9" id="meta-theme">
   <title>Boxplane · Sandbox control</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23146c43'/%3E%3Cpath d='M10 11h8l4 5-4 5h-8l-4-5z' fill='none' stroke='white' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <div class="app-shell">
     <aside class="sidebar" aria-label="Main navigation">
-      <a class="brand" href="#inventory" aria-label="Boxplane home"><span class="brand-mark">B</span><span>boxplane</span></a>
-      <div class="workspace-label">WORKSPACE</div>
-      <button class="project-switch" id="project-switch" type="button" aria-haspopup="listbox" aria-expanded="false"><span class="project-icon">⌂</span><span class="project-copy"><b id="project-name">Loading project</b><small id="project-role">Project</small></span><span class="chevron">⌄</span></button>
-      <div class="project-menu hidden" id="project-menu" role="listbox" aria-label="Choose a project"></div>
-      <nav class="nav-list">
-        <a class="nav-item active" href="#inventory" data-page="inventory"><span class="nav-icon">▦</span>Sandboxes<span class="nav-count" id="nav-count">—</span></a>
-        <a class="nav-item" href="#providers" data-page="providers"><span class="nav-icon">◈</span>Providers</a>
-        <a class="nav-item hidden" href="#users" data-page="users" id="nav-users"><span class="nav-icon">◍</span>Users</a>
+      <a class="brand" href="#inventory" aria-label="Boxplane home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/></svg>
+        </span>
+        <span class="brand-name">boxplane</span>
+      </a>
+
+      <div class="workspace-label" id="workspace-label">Workspace</div>
+      <div class="project-wrap">
+        <button class="project-switch" id="project-switch" type="button" aria-haspopup="listbox" aria-expanded="false">
+          <span class="project-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>
+          </span>
+          <span class="project-copy"><b id="project-name">Loading project</b><small id="project-role">Project</small></span>
+          <span class="chevron" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+          </span>
+        </button>
+        <div class="project-menu hidden" id="project-menu" role="listbox" aria-label="Choose a project"></div>
+      </div>
+
+      <nav class="nav-list" aria-label="Pages">
+        <a class="nav-item active" href="#inventory" data-page="inventory">
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg></span>
+          <span class="nav-label">Sandboxes</span><span class="nav-count" id="nav-count">—</span>
+        </a>
+        <a class="nav-item" href="#providers" data-page="providers">
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5"/></svg></span>
+          <span class="nav-label">Connections</span>
+        </a>
+        <a class="nav-item hidden" href="#users" data-page="users" id="nav-users">
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M17.5 14.4a6.5 6.5 0 0 1 4 5.6"/></svg></span>
+          <span class="nav-label">Users</span>
+        </a>
       </nav>
-      <div class="sidebar-bottom"><div class="connection-status"><span class="status-dot" id="health-dot"></span><span><b id="health-label">Connecting</b><small>Control plane</small></span></div><div class="user-chip"><span class="avatar">OP</span><span><b>Operator</b><small>Workspace admin</small></span><span class="more">···</span></div></div>
+
+      <div class="sidebar-bottom">
+        <div class="connection-status">
+          <span class="status-dot" id="health-dot" aria-hidden="true"></span>
+          <span><b id="health-label">Connecting</b><small>Control plane</small></span>
+        </div>
+        <div class="user-chip">
+          <span class="avatar" aria-hidden="true">OP</span>
+          <span><b>Operator</b><small>Workspace admin</small></span>
+        </div>
+      </div>
     </aside>
+
     <main class="main-content">
-      <header class="topbar"><div class="breadcrumb"><span>Workspace</span><i>/</i><b id="crumb">Sandboxes</b></div><div class="top-actions"><button class="icon-button" id="refresh-button" aria-label="Refresh inventory" title="Refresh">↻</button><button class="token-button" id="token-button" type="button">API access</button><span class="top-avatar">OP</span></div></header>
-      <section class="page" id="inventory-page">
-        <div class="page-heading"><div><div class="eyebrow">CONTROL PLANE <span class="eyebrow-dot"></span> LIVE INVENTORY</div><h1>Your sandboxes</h1><p class="lede">A single view of the compute environments in your connected providers.</p></div><button class="button button-primary" id="open-create"><span>＋</span> Create sandbox</button></div>
-        <div class="summary-grid"><article class="summary-card"><div class="summary-top"><span>All sandboxes</span><span class="summary-icon mint">▦</span></div><strong id="total-count">—</strong><div class="summary-foot">Across connected providers</div></article><article class="summary-card"><div class="summary-top"><span>Managed by Boxplane</span><span class="summary-icon blue">◉</span></div><strong id="managed-count">—</strong><div class="summary-foot">Created through Boxplane</div></article><article class="summary-card"><div class="summary-top"><span>External resources</span><span class="summary-icon amber">↗</span></div><strong id="external-count">—</strong><div class="summary-foot">Read-only provider inventory</div></article><article class="summary-card sync-card"><div class="summary-top"><span>Last inventory sync</span><span class="summary-icon slate">⟳</span></div><strong class="sync-value" id="sync-value">Waiting for first sync</strong><div class="summary-foot" id="sync-foot">Provider inventory refreshes on reload</div></article></div>
-        <section class="panel inventory-panel"><div class="panel-heading"><div><h2>Sandbox inventory</h2><p>Managed environments and resources found on your provider accounts.</p></div><div class="table-actions"><label class="search-box"><span>⌕</span><input type="search" id="search-input" placeholder="Search sandboxes" aria-label="Search sandboxes"></label><select id="filter-select" aria-label="Filter inventory"><option value="all">All resources</option><option value="managed">Managed</option><option value="external">External</option></select></div></div><div class="table-wrap"><table><thead><tr><th>NAME / RESOURCE ID</th><th>PROVIDER</th><th>STATUS</th><th>OWNERSHIP</th><th>LAST SEEN</th><th></th></tr></thead><tbody id="inventory-body"><tr><td colspan="6" class="loading-row"><span class="spinner"></span>Loading inventory…</td></tr></tbody></table></div><div class="empty-state hidden" id="empty-state"><div class="empty-art">▦</div><h3>No sandboxes found</h3><p id="empty-copy">No resources appear in the current provider snapshot.</p><button class="button button-secondary" id="empty-action">＋ Create sandbox</button></div><div class="panel-footer"><span id="inventory-caption">Inventory is loading</span><button class="text-button" id="sync-button">⟳ Sync inventory</button></div></section>
-        <section class="operations-section hidden" id="operations-section"><div class="section-title"><div><h2>Recent operations</h2><p>Progress for requests started from this page.</p></div><button class="text-button" id="clear-operations">Clear completed</button></div><div id="operations-list" class="operation-list"></div></section>
-        <footer class="page-footer"><span>Boxplane <b>·</b> Self-hosted sandbox management</span><span class="footer-right"><span class="status-dot" id="footer-dot"></span> API <b id="footer-api">Checking</b></span></footer>
+      <header class="topbar">
+        <div class="breadcrumb"><span>Workspace</span><i aria-hidden="true">/</i><b id="crumb">Sandboxes</b></div>
+        <div class="top-actions">
+          <button class="icon-button" id="theme-toggle" type="button" aria-label="Toggle dark theme" title="Toggle theme">
+            <svg class="icon-sun" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+            <svg class="icon-moon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+          </button>
+          <button class="icon-button" id="refresh-button" aria-label="Refresh" title="Refresh">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>
+          </button>
+          <button class="token-button" id="token-button" type="button">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2L20 3M15 8l3 3M18 5l2 2"/></svg>
+            API access
+          </button>
+          <span class="top-avatar" aria-hidden="true">OP</span>
+        </div>
+      </header>
+
+      <!-- ======================= INVENTORY ======================= -->
+      <section class="page" id="inventory-page" aria-labelledby="inventory-title">
+        <div class="page-heading">
+          <div>
+            <div class="eyebrow">Control plane <span class="eyebrow-dot" aria-hidden="true"></span> Live inventory</div>
+            <h1 id="inventory-title">Your sandboxes</h1>
+            <p class="lede">A single view of the compute environments in your connected providers.</p>
+          </div>
+          <button class="button button-primary" id="open-create">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            Create sandbox
+          </button>
+        </div>
+
+        <div class="summary-grid">
+          <article class="summary-card">
+            <div class="summary-top"><span>All sandboxes</span><span class="summary-icon mint" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/></svg></span></div>
+            <strong id="total-count">—</strong>
+            <div class="summary-foot">Across connected providers</div>
+          </article>
+          <article class="summary-card">
+            <div class="summary-top"><span>Managed by Boxplane</span><span class="summary-icon blue" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/></svg></span></div>
+            <strong id="managed-count">—</strong>
+            <div class="summary-foot">Created through Boxplane</div>
+          </article>
+          <article class="summary-card">
+            <div class="summary-top"><span>External resources</span><span class="summary-icon amber" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M9 7h8v8"/></svg></span></div>
+            <strong id="external-count">—</strong>
+            <div class="summary-foot">Read-only provider inventory</div>
+          </article>
+          <article class="summary-card sync-card">
+            <div class="summary-top"><span>Last inventory sync</span><span class="summary-icon slate" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg></span></div>
+            <strong class="sync-value" id="sync-value">Waiting for first sync</strong>
+            <div class="summary-foot" id="sync-foot">Provider inventory refreshes on reload</div>
+          </article>
+        </div>
+
+        <section class="panel inventory-panel" aria-labelledby="inventory-panel-title">
+          <div class="panel-heading">
+            <div><h2 id="inventory-panel-title">Sandbox inventory</h2><p>Managed environments and resources found on your provider accounts.</p></div>
+            <div class="table-actions">
+              <label class="search-box">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+                <input type="search" id="search-input" placeholder="Search sandboxes" aria-label="Search sandboxes">
+              </label>
+              <select id="filter-select" aria-label="Filter inventory">
+                <option value="all">All resources</option>
+                <option value="managed">Managed</option>
+                <option value="external">External</option>
+              </select>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th scope="col">Name / Resource ID</th><th scope="col">Provider</th><th scope="col">Status</th><th scope="col">Ownership</th><th scope="col">Last seen</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+              <tbody id="inventory-body"><tr><td colspan="6" class="loading-row"><span class="spinner" aria-hidden="true"></span>Loading inventory…</td></tr></tbody>
+            </table>
+          </div>
+          <div class="empty-state hidden" id="empty-state">
+            <div class="empty-art" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/></svg></div>
+            <h3>No sandboxes found</h3>
+            <p id="empty-copy">No resources appear in the current provider snapshot.</p>
+            <button class="button button-secondary" id="empty-action">＋ Create sandbox</button>
+          </div>
+          <div class="panel-footer">
+            <span id="inventory-caption">Inventory is loading</span>
+            <button class="text-button" id="sync-button">
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>
+              Sync inventory
+            </button>
+          </div>
+        </section>
+
+        <section class="operations-section hidden" id="operations-section" aria-labelledby="operations-title">
+          <div class="section-title">
+            <div><h2 id="operations-title">Recent operations</h2><p>Progress for requests started from this page.</p></div>
+            <button class="text-button" id="clear-operations">Clear completed</button>
+          </div>
+          <div id="operations-list" class="operation-list"></div>
+        </section>
+
+        <footer class="page-footer">
+          <span>Boxplane <b>·</b> Self-hosted sandbox management</span>
+          <span class="footer-right"><span class="status-dot" id="footer-dot" aria-hidden="true"></span> API <b id="footer-api">Checking</b></span>
+        </footer>
       </section>
-      <section class="page hidden" id="providers-page">
-        <div class="page-heading"><div><div class="eyebrow">INTEGRATIONS <span class="eyebrow-dot"></span> PROVIDER ACCESS</div><h1>Providers</h1><p class="lede">Configured provider connections and their reported capabilities.</p></div></div>
-        <div class="provider-note"><span class="note-icon">i</span><div><b>Connections are granted per project</b><p>This dashboard shows connections available to your project. Operators can add, test and grant provider connections below at runtime — no server restart needed.</p></div></div>
-        <section class="panel providers-panel"><div class="panel-heading"><div><h2>Available providers</h2><p>Only connections granted to this project appear here.</p></div><button class="text-button" id="provider-refresh">↻ Reload</button></div><div id="providers-list" class="providers-list"><div class="loading-row"><span class="spinner"></span>Loading providers…</div></div></section>
-        <section class="panel providers-panel hidden" id="admin-panel"><div class="panel-heading"><div><h2>Workspace connections</h2><p>Add, test and grant provider connections. Runtime connections survive restarts; credentials stay in server environment variables.</p></div><button class="button button-primary" id="open-add-connection" type="button"><span>＋</span> Add connection</button></div><div id="admin-connections" class="providers-list"><div class="loading-row"><span class="spinner"></span>Loading connections…</div></div></section>
-        <footer class="page-footer"><span>Boxplane <b>·</b> Provider connections</span><span class="footer-right"><span class="status-dot" id="footer-dot-2"></span> API <b id="footer-api-2">Checking</b></span></footer>
+
+      <!-- ======================= PROVIDERS ======================= -->
+      <section class="page hidden" id="providers-page" aria-labelledby="providers-title">
+        <div class="page-heading">
+          <div>
+            <div class="eyebrow">Integrations <span class="eyebrow-dot" aria-hidden="true"></span> Provider access</div>
+            <h1 id="providers-title">Connections</h1>
+            <p class="lede">Configured provider connections and their reported capabilities.</p>
+          </div>
+        </div>
+
+        <div class="provider-note" role="note">
+          <span class="note-icon" aria-hidden="true">i</span>
+          <div><b>Connections are granted per project</b><p>This dashboard shows connections available to your project. Operators can add, test and grant provider connections below at runtime — no server restart needed.</p></div>
+        </div>
+
+        <section class="panel providers-panel" aria-labelledby="providers-panel-title">
+          <div class="panel-heading">
+            <div><h2 id="providers-panel-title">Available providers</h2><p>Only connections granted to this project appear here.</p></div>
+            <button class="text-button" id="provider-refresh">
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>
+              Reload
+            </button>
+          </div>
+          <div id="providers-list" class="providers-list"><div class="loading-row"><span class="spinner" aria-hidden="true"></span>Loading providers…</div></div>
+        </section>
+
+        <section class="panel providers-panel hidden" id="admin-panel" aria-labelledby="admin-panel-title">
+          <div class="panel-heading">
+            <div><h2 id="admin-panel-title">Workspace connections</h2><p>Add, test and grant provider connections. Runtime connections survive restarts; credentials stay in server environment variables.</p></div>
+            <button class="button button-primary" id="open-add-connection" type="button">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              Add connection
+            </button>
+          </div>
+          <div id="admin-connections" class="providers-list"><div class="loading-row"><span class="spinner" aria-hidden="true"></span>Loading connections…</div></div>
+        </section>
+
+        <footer class="page-footer">
+          <span>Boxplane <b>·</b> Provider connections</span>
+          <span class="footer-right"><span class="status-dot" id="footer-dot-2" aria-hidden="true"></span> API <b id="footer-api-2">Checking</b></span>
+        </footer>
       </section>
-      <section class="page hidden" id="users-page">
-        <div class="page-heading"><div><div class="eyebrow">ACCESS <span class="eyebrow-dot"></span> IDENTITY</div><h1>Users</h1><p class="lede">Invite members and operators, issue their API tokens and revoke access instantly.</p></div><button class="button button-primary" id="open-add-user" type="button"><span>＋</span> Add user</button></div>
-        <section class="panel providers-panel"><div class="panel-heading"><div><h2>Workspace members</h2><p>Runtime users and their bearer tokens. Tokens are shown once when issued and stored only as hashes.</p></div><button class="text-button" id="users-refresh">↻ Reload</button></div><div id="users-list" class="providers-list"><div class="loading-row"><span class="spinner"></span>Loading users…</div></div></section>
-        <footer class="page-footer"><span>Boxplane <b>·</b> User management</span><span class="footer-right"><span class="status-dot" id="footer-dot-3"></span> API <b id="footer-api-3">Checking</b></span></footer>
+
+      <!-- ======================= USERS ======================= -->
+      <section class="page hidden" id="users-page" aria-labelledby="users-title">
+        <div class="page-heading">
+          <div>
+            <div class="eyebrow">Access <span class="eyebrow-dot" aria-hidden="true"></span> Identity</div>
+            <h1 id="users-title">Users</h1>
+            <p class="lede">Invite members and operators, issue their API tokens and revoke access instantly.</p>
+          </div>
+          <button class="button button-primary" id="open-add-user" type="button">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            Add user
+          </button>
+        </div>
+
+        <section class="panel providers-panel" aria-labelledby="users-panel-title">
+          <div class="panel-heading">
+            <div><h2 id="users-panel-title">Workspace members</h2><p>Runtime users and their bearer tokens. Tokens are shown once when issued and stored only as hashes.</p></div>
+            <button class="text-button" id="users-refresh">
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>
+              Reload
+            </button>
+          </div>
+          <div id="users-list" class="providers-list"><div class="loading-row"><span class="spinner" aria-hidden="true"></span>Loading users…</div></div>
+        </section>
+
+        <footer class="page-footer">
+          <span>Boxplane <b>·</b> User management</span>
+          <span class="footer-right"><span class="status-dot" id="footer-dot-3" aria-hidden="true"></span> API <b id="footer-api-3">Checking</b></span>
+        </footer>
       </section>
     </main>
   </div>
+
   <div class="toast-region" id="toast-region" aria-live="polite"></div>
-  <dialog class="modal" id="create-dialog"><form id="create-form"><div class="modal-head"><div><span class="modal-kicker">NEW ENVIRONMENT</span><h2>Create a sandbox</h2><p>Provision an environment on a project provider connection.</p></div><button type="button" class="close-button" data-close="create-dialog" aria-label="Close">×</button></div><div class="modal-body"><label>Provider connection<select name="connectionId" required id="create-connection"><option value="">Select a provider</option></select></label><label>Template version<input name="templateVersion" value="v1" required></label><p class="form-hint">Uses the template version mapped in provider configuration. Creation starts a tracked operation; the inventory updates as the provider confirms the result.</p><div class="form-error hidden" id="create-error"></div></div><div class="modal-actions"><button type="button" class="button button-secondary" data-close="create-dialog">Cancel</button><button class="button button-primary" id="create-submit">Create sandbox <span>→</span></button></div></form></dialog>
-  <dialog class="modal confirm-modal" id="delete-dialog"><div class="modal-head"><div><span class="modal-kicker danger-kicker">DELETE RESOURCE</span><h2>Delete this sandbox?</h2><p id="delete-copy">This action cannot be undone.</p></div><button type="button" class="close-button" data-close="delete-dialog" aria-label="Close">×</button></div><div class="modal-actions"><button class="button button-secondary" data-close="delete-dialog">Cancel</button><button class="button button-danger" id="confirm-delete">Delete sandbox</button></div></dialog>
-  <dialog class="modal" id="token-dialog"><form id="token-form"><div class="modal-head"><div><span class="modal-kicker">AUTHENTICATED ACCESS</span><h2>Connect to Boxplane</h2><p>Enter a bearer token configured by your Boxplane operator.</p></div><button type="button" class="close-button" data-close="token-dialog" aria-label="Close">×</button></div><div class="modal-body"><label>API bearer token<input name="token" type="password" autocomplete="off" placeholder="Paste your access token" required></label><p class="form-hint">The token stays in this browser session and is sent only to this Boxplane server.</p></div><div class="modal-actions"><button class="button button-primary">Connect <span>→</span></button></div></form></dialog>
-    <dialog class="modal" id="connection-dialog"><form id="connection-form"><div class="modal-head"><div><span class="modal-kicker">INTEGRATIONS</span><h2>Add a provider connection</h2><p>The connection becomes available once granted to a project. Secrets are referenced by environment variable name, never stored by Boxplane.</p></div><button type="button" class="close-button" data-close="connection-dialog" aria-label="Close">×</button></div><div class="modal-body">
-      <div class="form-grid">
-      <label>Type<select name="type" id="connection-type" required><option value="fixture">Fixture (local development)</option><option value="dockercloud">Docker Sandboxes Cloud</option><option value="differently">Differently</option></select></label>
-      <label>Connection ID<input name="id" placeholder="auto-generated when empty"></label>
-      <label>Name<input name="name" placeholder="e.g. Docker team"></label>
-      <label>Token environment variable<input name="tokenEnv" placeholder="e.g. DOCKER_SANDBOXES_ACCESS_TOKEN"></label>
-      <label id="field-url" class="hidden">API URL<input name="url" placeholder="https://connect.docker.com/sandboxes"></label>
-      <label id="field-path">Fixture file path<input name="path" placeholder="/data/fixture.json"></label>
-      <label id="field-project-id" class="hidden">Provider project ID<input name="projectID" placeholder="differently project"></label>
+
+  <!-- Create sandbox -->
+  <dialog class="modal" id="create-dialog" aria-labelledby="create-dialog-title">
+    <form id="create-form" novalidate>
+      <div class="modal-head">
+        <div><span class="modal-kicker">New environment</span><h2 id="create-dialog-title">Create a sandbox</h2><p>Provision an environment on a project provider connection.</p></div>
+        <button type="button" class="close-button" data-close="create-dialog" aria-label="Close"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
-      <label>Template → image mappings (JSON)<textarea name="templates" rows="2" placeholder='{"v1":"alpine:3.22"}'></textarea></label>
-      <label>Template sizing (JSON, Docker Cloud)<textarea name="resources" rows="2" placeholder='{"v1":{"cpus":8,"memoryMib":"16384"}}'></textarea></label>
-      <label>Token for the connection test<input name="token" type="password" autocomplete="off" placeholder="optional; verified now, never stored"></label>
-      <div class="form-error hidden" id="connection-error"></div>
-      <div id="connection-test-result" class="test-result hidden"></div></div>
-    <div class="modal-actions"><button type="button" class="button button-secondary" data-close="connection-dialog">Cancel</button><button type="button" class="button button-secondary" id="connection-test">Test connection</button><button class="button button-primary" id="connection-submit">Save connection <span>→</span></button></div></form></dialog>
-    <dialog class="modal" id="user-dialog"><form id="user-form"><div class="modal-head"><div><span class="modal-kicker">IDENTITY</span><h2 id="user-dialog-title">Add a user</h2><p>Users sign in with a bearer token you issue here. Membership and roles take effect immediately.</p></div><button type="button" class="close-button" data-close="user-dialog" aria-label="Close">×</button></div><div class="modal-body">
-      <div class="form-grid">
-      <label>Actor ID<input name="actorId" placeholder="e.g. alice" required></label>
-      <label>Workspace role<select name="role" id="user-role"><option value="member">Member</option><option value="operator">Operator</option></select></label>
+      <div class="modal-body">
+        <label>Provider connection
+          <select name="connectionId" required id="create-connection"><option value="">Select a provider</option></select>
+        </label>
+        <label>Template version
+          <input name="templateVersion" value="v1" required>
+        </label>
+        <p class="form-hint">Uses the template version mapped in provider configuration. Creation starts a tracked operation; the inventory updates as the provider confirms the result.</p>
+        <div class="form-error hidden" id="create-error" role="alert"></div>
       </div>
-      <label>Projects (comma-separated, role defaults to the workspace role)<input name="projects" placeholder="demo, staging"></label>
-      <label>Per-project roles (JSON, optional)<textarea name="projectRoles" rows="2" placeholder='{"demo":"member","staging":"operator"}'></textarea></label>
-      <label>Connection grants (JSON, optional)<textarea name="connections" rows="2" placeholder='{"demo":["lab-a"]}'></textarea></label>
-      <div class="form-error hidden" id="user-error"></div></div>
-    <div class="modal-actions"><button type="button" class="button button-secondary" data-close="user-dialog">Cancel</button><button class="button button-primary" id="user-submit">Save user <span>→</span></button></div></form></dialog>
-  <dialog class="modal" id="credential-dialog"><div class="modal-head"><div><span class="modal-kicker">CREDENTIAL</span><h2 id="credential-dialog-title">API token</h2><p id="token-copy">Copy this token now. It is shown once and stored only as a hash.</p></div><button type="button" class="close-button" data-close="credential-dialog" aria-label="Close">×</button></div><div class="modal-body"><div class="token-reveal" id="token-reveal"></div><div class="token-actions"><button type="button" class="button button-secondary" id="token-copy-button">Copy token</button></div></div><div class="modal-actions"><button class="button button-primary" data-close="credential-dialog">Done</button></div></dialog>
-  <script src="/app.js" defer></script>
+      <div class="modal-actions">
+        <button type="button" class="button button-secondary" data-close="create-dialog">Cancel</button>
+        <button class="button button-primary" id="create-submit" type="submit">Create sandbox <span aria-hidden="true">→</span></button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Delete sandbox -->
+  <dialog class="modal confirm-modal" id="delete-dialog" aria-labelledby="delete-dialog-title">
+    <div class="modal-head">
+      <div><span class="modal-kicker danger-kicker">Delete resource</span><h2 id="delete-dialog-title">Delete this sandbox?</h2><p id="delete-copy">This action cannot be undone.</p></div>
+      <button type="button" class="close-button" data-close="delete-dialog" aria-label="Close"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="modal-actions">
+      <button class="button button-secondary" data-close="delete-dialog">Cancel</button>
+      <button class="button button-danger" id="confirm-delete">Delete sandbox</button>
+    </div>
+  </dialog>
+
+  <!-- Generic confirm (connection/user removal) -->
+  <dialog class="modal confirm-modal" id="confirm-dialog" aria-labelledby="confirm-dialog-title">
+    <div class="modal-head">
+      <div><span class="modal-kicker danger-kicker" id="confirm-dialog-kicker">Please confirm</span><h2 id="confirm-dialog-title">Are you sure?</h2><p id="confirm-dialog-copy">This action cannot be undone.</p></div>
+      <button type="button" class="close-button" data-close="confirm-dialog" aria-label="Close"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="modal-actions">
+      <button class="button button-secondary" data-close="confirm-dialog">Cancel</button>
+      <button class="button button-danger" id="confirm-dialog-ok">Confirm</button>
+    </div>
+  </dialog>
+
+  <!-- Token / API access -->
+  <dialog class="modal" id="token-dialog" aria-labelledby="token-dialog-title">
+    <form id="token-form">
+      <div class="modal-head">
+        <div><span class="modal-kicker">Authenticated access</span><h2 id="token-dialog-title">Connect to Boxplane</h2><p>Enter a bearer token configured by your Boxplane operator.</p></div>
+        <button type="button" class="close-button" data-close="token-dialog" aria-label="Close"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <label>API bearer token
+          <input name="token" type="password" autocomplete="off" placeholder="Paste your access token" required>
+        </label>
+        <p class="form-hint">The token stays in this browser session and is sent only to this Boxplane server.</p>
+      </div>
+      <div class="modal-actions">
+        <button class="button button-primary" type="submit">Connect <span aria-hidden="true">→</span></button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Add / test connection -->
+  <dialog class="modal" id="connection-dialog" aria-labelledby="connection-dialog-title">
+    <form id="connection-form" novalidate>
+      <div class="modal-head">
+        <div><span class="modal-kicker">Integrations</span><h2 id="connection-dialog-title">Add a provider connection</h2><p>The connection becomes available once granted to a project. Secrets are referenced by environment variable name, never stored by Boxplane.</p></div>
+        <button type="button" class="close-button" data-close="connection-dialog" aria-label="Close"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <label>Type
+            <select name="type" id="connection-type" required>
+              <option value="fixture">Fixture (local development)</option>
+              <option value="dockercloud">Docker Sandboxes Cloud</option>
+              <option value="differently">Differently</option>
+            </select>
+          </label>
+          <label>Connection ID<input name="id" placeholder="auto-generated when empty"></label>
+          <label>Name<input name="name" placeholder="e.g. Docker team"></label>
+          <label>Token environment variable<input name="tokenEnv" placeholder="e.g. DOCKER_SANDBOXES_ACCESS_TOKEN"></label>
+          <label id="field-url" class="hidden">API URL<input name="url" placeholder="https://connect.docker.com/sandboxes"></label>
+          <label id="field-path">Fixture file path<input name="path" placeholder="/data/fixture.json"></label>
+          <label id="field-project-id" class="hidden">Provider project ID<input name="projectID" placeholder="differently project"></label>
+        </div>
+        <label>Template → image mappings (JSON)
+          <textarea name="templates" rows="2" placeholder='{"v1":"alpine:3.22"}'></textarea>
+        </label>
+        <label>Template sizing (JSON, Docker Cloud)
+          <textarea name="resources" rows="2" placeholder='{"v1":{"cpus":8,"memoryMib":"16384"}}'></textarea>
+        </label>
+        <label>Token for the connection test
+          <input name="token" type="password" autocomplete="off" placeholder="optional; verified now, never stored">
+        </label>
+        <div class="form-error hidden" id="connection-error" role="alert"></div>
+        <div id="connection-test-result" class="test-result hidden"></div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="button button-secondary" data-close="connection-dialog">Cancel</button>
+        <button type="button" class="button button-secondary" id="connection-test">Test connection</button>
+        <button class="button button-primary" id="connection-submit" type="submit">Save connection <span aria-hidden="true">→</span></button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Add / edit user -->
+  <dialog class="modal" id="user-dialog" aria-labelledby="user-dialog-title">
+    <form id="user-form" novalidate>
+      <div class="modal-head">
+        <div><span class="modal-kicker">Identity</span><h2 id="user-dialog-title">Add a user</h2><p>Users sign in with a bearer token you issue here. Membership and roles take effect immediately.</p></div>
+        <button type="button" class="close-button" data-close="user-dialog" aria-label="Close"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <label>Actor ID<input name="actorId" placeholder="e.g. alice" required></label>
+          <label>Workspace role
+            <select name="role" id="user-role"><option value="member">Member</option><option value="operator">Operator</option></select>
+          </label>
+        </div>
+        <label>Projects (comma-separated, role defaults to the workspace role)<input name="projects" placeholder="demo, staging"></label>
+        <label>Per-project roles (JSON, optional)<textarea name="projectRoles" rows="2" placeholder='{"demo":"member","staging":"operator"}'></textarea></label>
+        <label>Connection grants (JSON, optional)<textarea name="connections" rows="2" placeholder='{"demo":["lab-a"]}'></textarea></label>
+        <div class="form-error hidden" id="user-error" role="alert"></div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="button button-secondary" data-close="user-dialog">Cancel</button>
+        <button class="button button-primary" id="user-submit" type="submit">Save user <span aria-hidden="true">→</span></button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Issued token reveal -->
+  <dialog class="modal" id="credential-dialog" aria-labelledby="credential-dialog-title">
+    <div class="modal-head">
+      <div><span class="modal-kicker">Credential</span><h2 id="credential-dialog-title">API token</h2><p id="token-copy">Copy this token now. It is shown once and stored only as a hash.</p></div>
+      <button type="button" class="close-button" data-close="credential-dialog" aria-label="Close"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <div class="token-reveal" id="token-reveal"></div>
+      <div class="token-actions"><button type="button" class="button button-secondary" id="token-copy-button">Copy token</button></div>
+    </div>
+    <div class="modal-actions"><button class="button button-primary" data-close="credential-dialog">Done</button></div>
+  </dialog>
+
+  <script src="/js/util.js" defer></script>
+  <script src="/js/api.js" defer></script>
+  <script src="/js/store.js" defer></script>
+  <script src="/js/inventory.js" defer></script>
+  <script src="/js/providers.js" defer></script>
+  <script src="/js/users.js" defer></script>
+  <script src="/js/app.js" defer></script>
 </body>
 </html>
