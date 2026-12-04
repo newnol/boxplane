@@ -75,11 +75,24 @@ func Open(path string) (*Store, error) {
 		}
 		return s, nil
 	}
+	if err := s.load(b); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) load(b []byte) error {
 	var f diskFile
 	if err := json.Unmarshal(b, &f); err != nil {
-		return nil, fmt.Errorf("users: decode %s: %w", path, err)
+		return fmt.Errorf("users: decode %s: %w", s.path, err)
 	}
-	for id, rec := range f.Users {
+	s.loadUsers(f.Users)
+	s.loadTokens(f.Tokens)
+	return nil
+}
+
+func (s *Store) loadUsers(records map[string]Record) {
+	for id, rec := range records {
 		if id == "" || rec.ActorID == "" {
 			continue
 		}
@@ -88,12 +101,16 @@ func Open(path string) (*Store, error) {
 		}
 		s.users[rec.ActorID] = rec
 	}
-	for actor, tokens := range f.Tokens {
+}
+
+func (s *Store) loadTokens(tokens map[string][]Token) {
+	for actor, list := range tokens {
 		if _, ok := s.users[actor]; !ok {
 			continue
 		}
-		kept := make([]Token, 0, len(tokens))
-		for _, t := range tokens {
+		kept := make([]Token, 0, len(list))
+		for _, t := range list {
+			// Skip duplicate active hashes instead of failing the whole load.
 			if t.RevokedAt.IsZero() {
 				if _, dup := s.index[t.Hash]; dup {
 					continue
@@ -104,7 +121,6 @@ func Open(path string) (*Store, error) {
 		}
 		s.tokens[actor] = kept
 	}
-	return s, nil
 }
 
 func validate(rec Record) error {

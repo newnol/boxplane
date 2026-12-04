@@ -116,13 +116,16 @@ func TestOperatorCreatesIssuesAndRevokesUsers(t *testing.T) {
 	if w := doJSON(t, h, "GET", "/api/v1/users", second.Token, ""); w.Code != 200 {
 		t.Fatalf("promoted operator cannot list users: %d", w.Code)
 	}
-	// Operators cannot delete themselves.
 	if w := doJSON(t, h, "DELETE", "/api/v1/users/alice", "operator-token", ""); w.Code != 200 {
 		t.Fatalf("delete alice: %d", w.Code)
 	}
 	if w := doJSON(t, h, "GET", "/api/v1/projects", second.Token, ""); w.Code != 401 {
 		t.Fatalf("deleted user token: %d", w.Code)
 	}
+}
+
+func TestOperatorCannotDeleteOwnAccount(t *testing.T) {
+	h, _ := testServerWithUsers(t)
 	if w := doJSON(t, h, "DELETE", "/api/v1/users/root", "operator-token", ""); w.Code != 409 {
 		t.Fatalf("self delete: %d", w.Code)
 	}
